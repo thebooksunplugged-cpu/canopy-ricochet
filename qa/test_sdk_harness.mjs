@@ -416,7 +416,31 @@ await runTest('4. Malformed, empty, truncated, negative/NaN, v0, and future v2 p
         assert.equal(s.u, 3);
         assert.equal(s.sb[0], 800);
         assert.equal(s.sb[1], 1200);
-        assert.equal(s.sb[23], 0);
+        assert.equal(s.sb.length, 40);
+        assert.equal(s.sb[39], 0);
+      },
+    },
+    {
+      label: 'legacy 24-stage completed save migrates to 40 stages',
+      raw: JSON.stringify({
+        v: 1,
+        u: 24,
+        sb: Array.from({ length: 24 }, (_, i) => (i + 1) * 1000),
+        st: Array.from({ length: 24 }, () => 2),
+        cc: true,
+        sp: 255,
+      }),
+      verify: (s) => {
+        assert.equal(s.v, 1);
+        assert.equal(s.sb.length, 40);
+        assert.equal(s.st.length, 40);
+        assert.equal(s.sb[23], 24000);
+        assert.equal(s.sb[24], 0);
+        assert.equal(s.st[23], 2);
+        assert.equal(s.st[39], 0);
+        assert.equal(s.u, 25);
+        assert.equal(s.cc, false);
+        assert.equal(s.sp, 255);
       },
     },
     {
@@ -436,13 +460,14 @@ await runTest('4. Malformed, empty, truncated, negative/NaN, v0, and future v2 p
       }),
       verify: (s) => {
         assert.equal(s.v, 1);
-        assert.equal(s.u, 24);
+        assert.equal(s.u, 40);
+        assert.equal(s.sb.length, 40);
         assert.equal(s.sb[0], 1000);
         assert.equal(s.sb[2], 3000);
         assert.equal(s.st[2], 3);
         assert.equal(s.eb, 7777);
         assert.equal(s.ew, 12);
-        assert.equal(s.cc, true);
+        assert.equal(s.cc, false);
         assert.equal(s.sp, 15);
         assert.equal(s.cfg.music, false);
         assert.equal(s.cfg.highContrast, true);
@@ -699,7 +724,7 @@ await runTest('7. sendScore() matches computeBestTotalScore(save) and rejects re
   const seed = createDefaultSave();
   seed.sb[0] = 1000;
   seed.sb[1] = 2000;
-  seed.sb[23] = 500;
+  seed.sb[39] = 500;
   seed.eb = 1234;
   const expectedInitial = computeBestTotalScore(seed);
   assert.equal(expectedInitial, 4734);

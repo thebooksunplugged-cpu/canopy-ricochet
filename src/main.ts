@@ -22,7 +22,9 @@ import {
   TURRET_SWAP_RADIUS,
 } from './game/types';
 import { playables } from './sdk/playables';
-import { type SaveDataV1, computeBestTotalScore, createDefaultSave } from './sdk/save';
+import { type SaveDataV1, STAGE_COUNT, computeBestTotalScore, createDefaultSave } from './sdk/save';
+
+const MAX_STARS = STAGE_COUNT * 3;
 
 const LOTUS_SVG = `
 <svg class="lotus-crest" viewBox="0 0 64 64" aria-hidden="true">
@@ -149,7 +151,7 @@ class CanopyApp {
       shouldAllowHaptics: () => this.save.cfg.haptics,
       isHighContrast: () => this.save.cfg.highContrast,
       getSeenPowerUpsMask: () => this.save.sp,
-      getStageBestScore: (id) => this.save.sb[Math.max(0, Math.min(23, id - 1))] || 0,
+      getStageBestScore: (id) => this.save.sb[Math.max(0, Math.min(STAGE_COUNT - 1, id - 1))] || 0,
       getEndlessBestScore: () => this.save.eb || 0,
     });
 
@@ -380,17 +382,17 @@ class CanopyApp {
 
   private handleStageClear(stats: StageResultStats): void {
     this.lastResult = stats;
-    const idx = Math.max(0, Math.min(23, stats.stageId - 1));
+    const idx = Math.max(0, Math.min(STAGE_COUNT - 1, stats.stageId - 1));
     if (stats.score > (this.save.sb[idx] || 0)) {
       this.save.sb[idx] = Math.floor(stats.score);
     }
     if (stats.stars > (this.save.st[idx] || 0)) {
       this.save.st[idx] = stats.stars;
     }
-    if (stats.stageId < 24 && this.save.u < stats.stageId + 1) {
+    if (stats.stageId < STAGE_COUNT && this.save.u < stats.stageId + 1) {
       this.save.u = stats.stageId + 1;
     }
-    if (stats.stageId === 24) {
+    if (stats.stageId === STAGE_COUNT) {
       this.save.cc = true;
     }
 
@@ -938,7 +940,7 @@ class CanopyApp {
             ${LOTUS_SVG}
             <h1 class="game-title">CANOPY<br/>RICOCHET</h1>
             <p class="menu-subtitle tabular">
-              ${stars > 0 ? `${stars} / 72 ★ · ${formatNum(totalScore)} PTS` : 'Sunlit Stone · Bronze Ricochet'}
+              ${stars > 0 ? `${stars} / ${MAX_STARS} ★ · ${formatNum(totalScore)} PTS` : 'Sunlit Stone · Bronze Ricochet'}
             </p>
             <div class="menu-actions">
               <button class="btn btn-primary" id="btn-play" type="button">
@@ -982,10 +984,12 @@ class CanopyApp {
     }
 
     if (screen === 'STAGE_SELECT') {
-      const bands: Array<{ id: 'emerald' | 'amber' | 'moonlit'; label: string; from: number; to: number }> = [
+      const bands: Array<{ id: string; label: string; from: number; to: number }> = [
         { id: 'emerald', label: 'Emerald Sanctuary (1–8)', from: 1, to: 8 },
         { id: 'amber', label: 'Amber Cascade (9–16)', from: 9, to: 16 },
         { id: 'moonlit', label: 'Moonlit Canopy (17–24)', from: 17, to: 24 },
+        { id: 'mastery', label: 'Emerald Mastery (25–32)', from: 25, to: 32 },
+        { id: 'sovereign', label: 'Sovereign Crown (33–40)', from: 33, to: 40 },
       ];
 
       const groupsHtml = bands
@@ -1015,11 +1019,12 @@ class CanopyApp {
             (acc, s) => acc + (this.save.st[s.id - 1] || 0),
             0,
           );
+          const bandMaxStars = (b.to - b.from + 1) * 3;
           return `
             <section class="biome-group">
               <div class="biome-band-title">
                 <span>${b.label}</span>
-                <span class="tabular">${biomeStars} / 24 ★</span>
+                <span class="tabular">${biomeStars} / ${bandMaxStars} ★</span>
               </div>
               <div class="stage-grid">${tiles}</div>
             </section>
@@ -1032,7 +1037,7 @@ class CanopyApp {
           <div class="panel wide" role="dialog" aria-modal="true" aria-labelledby="dlg-stage-select">
             <div class="panel-header">
               <div>
-                <div class="panel-eyebrow tabular">${totalStars(this.save)} / 72 STARS</div>
+                <div class="panel-eyebrow tabular">${totalStars(this.save)} / ${MAX_STARS} STARS</div>
                 <h2 class="panel-title" id="dlg-stage-select">Stage Select</h2>
               </div>
               <button class="btn btn-icon" id="btn-back" type="button" aria-label="Back to menu">BACK</button>
@@ -1297,7 +1302,7 @@ class CanopyApp {
         </div>
       `;
 
-      document.getElementById('btn-next')?.addEventListener('click', () => this.startCampaignStage(Math.min(24, r.stageId + 1)));
+      document.getElementById('btn-next')?.addEventListener('click', () => this.startCampaignStage(Math.min(STAGE_COUNT, r.stageId + 1)));
       document.getElementById('btn-replay')?.addEventListener('click', () => this.startCampaignStage(r.stageId));
       document.getElementById('btn-stages')?.addEventListener('click', () => {
         this.engine.enterMenu();
@@ -1317,20 +1322,20 @@ class CanopyApp {
         <div class="modal-backdrop">
           <div class="panel" role="dialog" aria-modal="true" aria-labelledby="dlg-campaign-complete" style="text-align:center">
             <div style="display:flex;justify-content:center">${LOTUS_SVG}</div>
-            <span class="mastery-badge tabular">24 / 24 STAGES CLEARED</span>
+            <span class="mastery-badge tabular">${STAGE_COUNT} / ${STAGE_COUNT} STAGES CLEARED</span>
             <h2 class="panel-title" id="dlg-campaign-complete">Sanctuary Mastered</h2>
-            <p class="panel-sub">Every mossy arch, golden cascade, and moonlit coil has been conquered.</p>
+            <p class="panel-sub">Every mossy arch, golden cascade, moonlit coil, and sovereign crown has been conquered.</p>
             <div class="stats-grid">
               <div class="stat-box">
                 <span class="stat-label">Total Stars</span>
-                <span class="stat-val tabular">${totalStars(this.save)} / 72</span>
+                <span class="stat-val tabular">${totalStars(this.save)} / ${MAX_STARS}</span>
               </div>
               <div class="stat-box">
                 <span class="stat-label">Best Total Score</span>
                 <span class="stat-val tabular">${formatNum(total)}</span>
               </div>
               <div class="stat-box">
-                <span class="stat-label">Stage 24</span>
+                <span class="stat-label">Stage ${STAGE_COUNT}</span>
                 <span class="stat-val tabular">${formatNum(r.score)}</span>
               </div>
               <div class="stat-box">
@@ -1341,7 +1346,7 @@ class CanopyApp {
             <button class="btn btn-primary" id="btn-endless" type="button">ENDLESS MODE</button>
             <div class="btn-grid-2">
               <button class="btn btn-secondary" id="btn-stages" type="button">STAGE SELECT</button>
-              <button class="btn btn-secondary" id="btn-replay" type="button">REPLAY 24</button>
+              <button class="btn btn-secondary" id="btn-replay" type="button">REPLAY ${STAGE_COUNT}</button>
             </div>
           </div>
         </div>
@@ -1355,7 +1360,7 @@ class CanopyApp {
         this.engine.enterMenu();
         this.setScreen('STAGE_SELECT');
       });
-      document.getElementById('btn-replay')?.addEventListener('click', () => this.startCampaignStage(24));
+      document.getElementById('btn-replay')?.addEventListener('click', () => this.startCampaignStage(STAGE_COUNT));
       return;
     }
 

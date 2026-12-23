@@ -4,7 +4,7 @@
  */
 
 export const SAVE_VERSION = 1 as const;
-export const STAGE_COUNT = 24;
+export const STAGE_COUNT = 40;
 export const SAVE_RECOMMENDED_MAX_BYTES = 500 * 1024;
 export const SAVE_EXIT_FLUSH_MAX_BYTES = 64 * 1024;
 export const SAVE_HARD_MAX_BYTES = 3 * 1024 * 1024;
@@ -12,21 +12,21 @@ export const SAVE_HARD_MAX_BYTES = 3 * 1024 * 1024;
 export interface SaveDataV1 {
   /** Schema version integer for forward migrations. */
   v: 1;
-  /** Highest stage number unlocked (1..24). Starts at 1. */
+  /** Highest stage number unlocked (1..40). Starts at 1. */
   u: number;
-  /** 24-element array of integer best scores for Stages 1..24 (index 0 = Stage 1). */
+  /** 40-element array of integer best scores for Stages 1..40 (index 0 = Stage 1). */
   sb: number[];
-  /** 24-element array of stars earned (0..3) for Stages 1..24. */
+  /** 40-element array of stars earned (0..3) for Stages 1..40. */
   st: number[];
   /** Best single-run Endless Score-Attack integer score (0 if unplayed). */
   eb: number;
   /** Highest Endless wave reached (0 if unplayed). */
   ew: number;
-  /** True once Stage 24 has been cleared at least once. */
+  /** True once Stage 40 has been cleared at least once. */
   cc: boolean;
   /**
    * Bitmask of seen power-up micro-badges (prevents re-showing 2-word toast):
-   * 1 = BLAST, 2 = FREEZE 5s, 4 = REWIND, 8 = WILD ORB
+   * 1=BLAST, 2=FREEZE 5s, 4=REWIND, 8=WILD ORB, 16=PIERCE, 32=CONVERT, 64=COLOR ZAP, 128=BOLT 5
    */
   sp: number;
   /** Granular preferences (NO overall mute toggle — YT native handles master mute). */
@@ -156,8 +156,12 @@ export function sanitizeSaveData(raw: unknown): SaveDataV1 {
     st[i] = Math.min(3, toNonNegativeInt(rawSt[i], 0));
   }
 
-  const u = Math.min(STAGE_COUNT, Math.max(1, toNonNegativeInt(raw.u, 1)));
+  let u = Math.min(STAGE_COUNT, Math.max(1, toNonNegativeInt(raw.u, 1)));
+  if (STAGE_COUNT > 24 && (st[23] > 0 || raw.cc === true) && u === 24) {
+    u = 25;
+  }
   const sp = Math.min(MAX_BITMASK_INT, toNonNegativeInt(raw.sp, 0));
+  const cc = st[STAGE_COUNT - 1] > 0 || (toBoolean(raw.cc, false) && rawSb.length >= STAGE_COUNT);
 
   return {
     v: SAVE_VERSION,
@@ -166,7 +170,7 @@ export function sanitizeSaveData(raw: unknown): SaveDataV1 {
     st,
     eb: toNonNegativeInt(raw.eb, 0),
     ew: toNonNegativeInt(raw.ew, 0),
-    cc: toBoolean(raw.cc, false),
+    cc,
     sp,
     cfg: {
       music: toBoolean(rawCfg.music, defaults.cfg.music),
@@ -183,7 +187,7 @@ export function sanitizeSaveData(raw: unknown): SaveDataV1 {
 
 /**
  * Computes the single-dimension leaderboard score matching persisted SaveDataV1 totals:
- * sum of all 24 stage best scores plus best Endless score, clamped to safe integers.
+ * sum of all 40 stage best scores plus best Endless score, clamped to safe integers.
  */
 export function computeBestTotalScore(s: SaveDataV1): number {
   const scores = Array.isArray(s.sb) ? s.sb : [];

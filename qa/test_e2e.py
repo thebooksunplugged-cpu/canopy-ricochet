@@ -820,7 +820,7 @@ def main() -> None:
                 and qa_d["timestamps"]["loadDataEnd"] >= 2400
                 and len(qa_d["calls"]["saveData"]) == 0
                 and endless_unlocked_d
-                and "6 / 72" in subtitle_d,
+                and "6 / 120" in subtitle_d,
                 {"timestamps": qa_d["timestamps"], "saveData_calls": len(qa_d["calls"]["saveData"]), "subtitle": subtitle_d, "endless_unlocked": endless_unlocked_d},
             )
             ctx_d.close()

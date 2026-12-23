@@ -1,3 +1,4 @@
+import { STAGE_COUNT } from '../sdk/save';
 import { SoundEngine } from './audio';
 import {
   buildBumperRuntime,
@@ -1997,7 +1998,7 @@ export class GameEngine {
       banks: this.runBanks,
       maxChain: this.runMaxChain,
       progressPct,
-      campaignCompleteNow: this.mode === 'campaign' && cleared && this.stageId === 24,
+      campaignCompleteNow: this.mode === 'campaign' && cleared && this.stageId === STAGE_COUNT,
     };
   }
 

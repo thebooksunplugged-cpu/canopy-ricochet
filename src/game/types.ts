@@ -308,7 +308,7 @@ export interface BumperRuntime extends BumperDef {
 }
 
 export interface StageDef {
-  id: number; // 1..24
+  id: number; // 1..40
   name: string;
   biome: BiomeId;
   controlPoints: Vec2[];

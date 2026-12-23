@@ -5,7 +5,7 @@
       "status": "PASS",
       "severity": null,
       "details": {
-        "load_ms": 825.6,
+        "load_ms": 462.3,
         "events": [
           "firstFrameReady",
           "loadData:start:1",
@@ -13,10 +13,10 @@
           "gameReady"
         ],
         "timestamps": {
-          "firstFrameReady": 156.09999999962747,
-          "gameReady": 410.2999999988824,
-          "loadDataStart": 156.69999999925494,
-          "loadDataEnd": 156.7999999988824
+          "firstFrameReady": 77.10000000149012,
+          "gameReady": 181.30000000074506,
+          "loadDataStart": 77.60000000149012,
+          "loadDataEnd": 77.70000000111759
         }
       }
     },
@@ -44,7 +44,7 @@
         "external_requests": [],
         "local_assets": [
           "/",
-          "/assets/app-wXEqc7JQ.js",
+          "/assets/app-Crdv9Z94.js",
           "/assets/index-DtcAuEw7.css",
           "/assets/biome_emerald.webp"
         ],
@@ -120,8 +120,8 @@
         "osc_delta_muted": 0,
         "audio_spy": {
           "contexts": 1,
-          "resumeCalls": 5,
-          "suspendCalls": 6,
+          "resumeCalls": 6,
+          "suspendCalls": 7,
           "oscCreated": 19,
           "bufSrcCreated": 4,
           "lastState": "suspended",
@@ -160,17 +160,17 @@
       "severity": null,
       "details": {
         "landscape": {
-          "js_heap_used_mb": 4.06,
-          "js_heap_total_mb": 6.88
+          "js_heap_used_mb": 4.02,
+          "js_heap_total_mb": 7.13
         },
         "portrait": {
-          "load_ms": 825.6,
-          "js_heap_used_mb": 4.71,
-          "js_heap_total_mb": 5.63
+          "load_ms": 462.3,
+          "js_heap_used_mb": 5.2,
+          "js_heap_total_mb": 6.38
         },
         "perf_memory": {
-          "usedMB": 4.4,
-          "totalMB": 7.2
+          "usedMB": 4.37,
+          "totalMB": 7.46
         }
       }
     },
@@ -187,7 +187,7 @@
         "external_requests": [],
         "local_assets": [
           "/",
-          "/assets/app-wXEqc7JQ.js",
+          "/assets/app-Crdv9Z94.js",
           "/assets/index-DtcAuEw7.css",
           "/assets/biome_emerald.webp"
         ],
@@ -200,13 +200,13 @@
       "severity": null,
       "details": {
         "timestamps": {
-          "firstFrameReady": 68.20000000111759,
-          "gameReady": 2649.60000000149,
-          "loadDataStart": 68.70000000111759,
-          "loadDataEnd": 2569.2000000011176
+          "firstFrameReady": 73.30000000074506,
+          "gameReady": 2646.5,
+          "loadDataStart": 74.10000000149012,
+          "loadDataEnd": 2574.5
         },
         "saveData_calls": 0,
-        "subtitle": "6 / 72 \u2605 \u00b7 10,900 PTS",
+        "subtitle": "6 / 120 \u2605 \u00b7 10,900 PTS",
         "endless_unlocked": true
       }
     },
@@ -233,16 +233,16 @@
   ],
   "metrics": {
     "portrait": {
-      "load_ms": 825.6,
-      "js_heap_used_mb": 4.71,
-      "js_heap_total_mb": 5.63
+      "load_ms": 462.3,
+      "js_heap_used_mb": 5.2,
+      "js_heap_total_mb": 6.38
     },
     "landscape": {
-      "load_ms": 351.9,
-      "js_heap_used_mb": 4.06,
-      "js_heap_total_mb": 6.88,
-      "first_frame_ms": 67.7,
-      "game_ready_ms": 146.6
+      "load_ms": 341.0,
+      "js_heap_used_mb": 4.02,
+      "js_heap_total_mb": 7.13,
+      "first_frame_ms": 74.3,
+      "game_ready_ms": 148.4
     }
   },
   "screenshots": [
