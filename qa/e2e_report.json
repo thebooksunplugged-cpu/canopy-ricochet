@@ -1,0 +1,263 @@
+{
+  "tests": [
+    {
+      "name": "Portrait (390x844) boot, load<5s, lifecycle order",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "load_ms": 499.3,
+        "events": [
+          "firstFrameReady",
+          "loadData:start:1",
+          "loadData:resolve:1",
+          "gameReady"
+        ],
+        "timestamps": {
+          "firstFrameReady": 85.8000000002794,
+          "gameReady": 202.5,
+          "loadDataStart": 86.3000000002794,
+          "loadDataEnd": 86.3000000002794
+        }
+      }
+    },
+    {
+      "name": "Portrait (390x844) layout & HUD (menu, stage select, playing)",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "menu_issues": [],
+        "stage_sel_issues": [],
+        "hud_issues": [],
+        "endless_disabled": true
+      }
+    },
+    {
+      "name": "Portrait (390x844) zero errors / 404s / unexpected external requests",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "console_errors": [],
+        "console_warnings": [],
+        "page_errors": [],
+        "failed_requests": [],
+        "http_errors": [],
+        "external_requests": [],
+        "local_assets": [
+          "/",
+          "/assets/app-wwjjk0pp.js",
+          "/assets/index-THM67DTn.css",
+          "/assets/biome_emerald.webp"
+        ],
+        "unhandled": []
+      }
+    },
+    {
+      "name": "Square (720x720) playing layout & runtime hygiene",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "hud_issues": [],
+        "console_errors": [],
+        "http_errors": [],
+        "external_requests": []
+      }
+    },
+    {
+      "name": "Landscape (1280x720) Menu, Stage Select, Settings modals + Esc + debounced save",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "menu_issues": [],
+        "stage_sel_issues": [],
+        "settings_issues": [],
+        "save_after_toggle": 1
+      }
+    },
+    {
+      "name": "Landscape (1280x720) side-wing HUD layout",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "wing_mode": true,
+        "hud_issues": []
+      }
+    },
+    {
+      "name": "Interactive fire, swap (Space), keyboard aim (Arrow+Enter), rapid double-click",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "score_after_play": "0",
+        "stage": "STAGE 1"
+      }
+    },
+    {
+      "name": "ytgame onPause() halts simulation (canvas.toDataURL identical) and audio",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "sim_halted_canvas_exact": true,
+        "audio_state_paused": "suspended",
+        "raf_delta_during_700ms_pause": 0
+      }
+    },
+    {
+      "name": "ytgame onPause() stops requestAnimationFrame loop (raf delta === 0) from PLAYING",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "raf_delta_during_700ms_pause": 0
+      }
+    },
+    {
+      "name": "onAudioEnabledChange(false) silences audio & live-updates #yt-audio-note in open Settings",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "muted_note_visible": true,
+        "unmuted_note_restored": true,
+        "remuted_note_visible": true,
+        "osc_delta_muted": 0,
+        "audio_spy": {
+          "contexts": 1,
+          "resumeCalls": 5,
+          "suspendCalls": 6,
+          "oscCreated": 19,
+          "bufSrcCreated": 4,
+          "lastState": "suspended",
+          "lastMasterGainTarget": 0
+        }
+      }
+    },
+    {
+      "name": "Esc closes Settings->Pause->Playing cleanly + pause/resume spam intact",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "stage_before": "STAGE 1",
+        "stage_after": "STAGE 1",
+        "score_before": "0",
+        "score_after": "0"
+      }
+    },
+    {
+      "name": "Dynamic rapid mid-game resize (1280x720 -> 390x844 -> 720x720 -> 1280x720)",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "bar_on_portrait": true,
+        "wing_restored": true,
+        "pre_score": 0,
+        "post_score": 0,
+        "pre_stage": "STAGE 1",
+        "post_stage": "STAGE 1",
+        "issues": []
+      }
+    },
+    {
+      "name": "JS heap usage well under 512 MB",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "landscape": {
+          "js_heap_used_mb": 5.24,
+          "js_heap_total_mb": 7.38
+        },
+        "portrait": {
+          "load_ms": 499.3,
+          "js_heap_used_mb": 4.4,
+          "js_heap_total_mb": 5.38
+        },
+        "perf_memory": {
+          "usedMB": 7.61,
+          "totalMB": 9.73
+        }
+      }
+    },
+    {
+      "name": "Landscape (1280x720) zero errors / 404s / unexpected external requests",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "console_errors": [],
+        "console_warnings": [],
+        "page_errors": [],
+        "failed_requests": [],
+        "http_errors": [],
+        "external_requests": [],
+        "local_assets": [
+          "/",
+          "/assets/app-wwjjk0pp.js",
+          "/assets/index-THM67DTn.css",
+          "/assets/biome_emerald.webp"
+        ],
+        "unhandled": []
+      }
+    },
+    {
+      "name": "Real Chrome delayed loadData(2.5s): firstFrameReady early, gameReady after load, zero early saveData, cloud state loaded",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "timestamps": {
+          "firstFrameReady": 60,
+          "gameReady": 2644.9000000003725,
+          "loadDataStart": 60.60000000009313,
+          "loadDataEnd": 2561.100000000093
+        },
+        "saveData_calls": 0,
+        "subtitle": "6 / 72 \u2605 \u00b7 10,900 PTS",
+        "endless_unlocked": true
+      }
+    },
+    {
+      "name": "Real Chrome double loadData() failure: boots cleanly, never calls saveData()",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "saves_after_double_fail": 0,
+        "logError_calls": 2,
+        "console_errors": []
+      }
+    },
+    {
+      "name": "Real Chrome corrupt JSON save: boots cleanly without exceptions",
+      "status": "PASS",
+      "severity": null,
+      "details": {
+        "logError_calls": 1,
+        "console_errors": [],
+        "page_errors": []
+      }
+    }
+  ],
+  "metrics": {
+    "portrait": {
+      "load_ms": 499.3,
+      "js_heap_used_mb": 4.4,
+      "js_heap_total_mb": 5.38
+    },
+    "landscape": {
+      "load_ms": 329.0,
+      "js_heap_used_mb": 5.24,
+      "js_heap_total_mb": 7.38,
+      "first_frame_ms": 56.2,
+      "game_ready_ms": 136.1
+    }
+  },
+  "screenshots": [
+    "/home/antigravity/canopy-ricochet/qa/screenshots/menu_portrait.png",
+    "/home/antigravity/canopy-ricochet/qa/screenshots/playing_portrait.png",
+    "/home/antigravity/canopy-ricochet/qa/screenshots/playing_square.png",
+    "/home/antigravity/canopy-ricochet/qa/screenshots/menu_landscape.png",
+    "/home/antigravity/canopy-ricochet/qa/screenshots/stage_select.png",
+    "/home/antigravity/canopy-ricochet/qa/screenshots/settings_modal.png",
+    "/home/antigravity/canopy-ricochet/qa/screenshots/playing_landscape.png",
+    "/home/antigravity/canopy-ricochet/qa/screenshots/pause_modal.png"
+  ],
+  "summary": {
+    "total": 17,
+    "passed": 17,
+    "failed": 0
+  }
+}
