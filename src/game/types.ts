@@ -25,6 +25,7 @@ export const TRACK_PU_WARN = 3.0;
 export const INSERT_EASE_TIME = 0.09; // 90 ms
 export const BARREL_GUARD_TIME = 0.25; // 250 ms accidental fire guard on Prism award
 export const VORTEX_BREACH_ANIM = 2.2; // Max cap for sequential track-following swallow climax
+export const STAGE_CLEAR_ANIM = 1.15; // Golden wave sweep & lotus petal victory celebration
 export const ENDLESS_BREATHER_TIME = 1.8;
 export const MAX_PARTICLES = 240;
 export const MAX_POPUPS = 28;
@@ -363,6 +364,8 @@ export interface ChainOrb {
   magnetic: boolean;
   /** Roll angle for glyph rotation feedback. */
   rollSeed: number;
+  /** Elastic marble-clack squash-stretch timer on gap close. */
+  clackTimer?: number;
 }
 
 export interface TurretAmmo {
@@ -382,6 +385,8 @@ export interface Projectile {
   bounces: number;
   lastBumperId: number;
   age: number;
+  /** Short history of positions for tapered glowing comet ribbon trail. */
+  trail: Vec2[];
 }
 
 export interface RaySegment {
@@ -427,7 +432,7 @@ export interface Particle {
   maxLife: number;
   color: string;
   stroke: string;
-  kind: 'dot' | 'shard' | 'ring' | 'spark' | 'petal';
+  kind: 'dot' | 'shard' | 'ring' | 'spark' | 'petal' | 'shell';
   rot: number;
   vRot: number;
   drag: number;

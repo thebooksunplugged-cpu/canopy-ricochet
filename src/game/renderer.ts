@@ -65,6 +65,9 @@ export interface RenderState {
   inMenuBackground: boolean;
   barrelGuardTimer: number;
   lotusPulseTimer: number;
+  chainLevel: number;
+  clearSweepProgress: number; // 0 = inactive, >0..1 during victory golden wave sweep
+  reducedMotion: boolean;
 }
 
 export interface ViewportTransform {
@@ -641,6 +644,11 @@ export class GameRenderer {
     const sinkPt = st.spline.getPointAt(st.spline.length);
     this.drawVortexSink(ctx, sinkPt.x, sinkPt.y, st.biome, st.dangerRatio, st.time, st.vortexBreachProgress > 0);
 
+    // Victory Golden Wave sweeping along track from Spawn Gate to Vortex Sink.
+    if (st.clearSweepProgress > 0) {
+      this.drawGoldenClearSweep(ctx, st.spline, st.clearSweepProgress);
+    }
+
     // Magnetic rollback golden tether arcs behind seam orbs.
     this.drawMagneticTethers(ctx, st.spline, st.orbs, st.time);
 
@@ -684,8 +692,17 @@ export class GameRenderer {
     // Floating score / combo popups.
     this.drawPopups(ctx, st.popups);
 
-    // Ambient sunlit rays / waterfall mist / fireflies inside arena.
-    this.drawAtmosphericOverlay(ctx, st.biome, st.time, st.freezeTimer > 0);
+    // Ambient sunlit rays / waterfall mist / fireflies + combo/danger vignettes.
+    this.drawAtmosphericOverlay(
+      ctx,
+      st.biome,
+      st.time,
+      st.freezeTimer > 0,
+      st.dangerRatio,
+      st.chainLevel,
+      st.vortexBreachProgress > 0,
+      st.reducedMotion,
+    );
 
     // Non-blocking 1.2s power-up micro-badge pill (2 words max).
     if (st.badge && st.badge.timer > 0) {
@@ -1173,6 +1190,75 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  private drawGoldenClearSweep(
+    ctx: CanvasRenderingContext2D,
+    spline: SplinePath,
+    progress: number,
+  ): void {
+    const L = spline.length;
+    const headS = Math.min(L, progress * L * 1.15);
+    const tailS = Math.max(0, headS - 260);
+    const step = 10;
+    const pt = this.tmpPt;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Trailing golden radiance wash along cleared track.
+    ctx.beginPath();
+    let started = false;
+    for (let s = 0; s <= headS; s += 16) {
+      spline.getPointAt(s, pt);
+      if (!started) {
+        ctx.moveTo(pt.x, pt.y);
+        started = true;
+      } else {
+        ctx.lineTo(pt.x, pt.y);
+      }
+    }
+    if (started) {
+      const fade = Math.max(0, 1 - progress * 0.45);
+      ctx.strokeStyle = `rgba(255, 220, 118, ${0.28 * fade})`;
+      ctx.lineWidth = 34;
+      ctx.stroke();
+    }
+
+    // Bright traveling golden wave crest.
+    ctx.beginPath();
+    started = false;
+    for (let s = tailS; s <= headS; s += step) {
+      spline.getPointAt(s, pt);
+      if (!started) {
+        ctx.moveTo(pt.x, pt.y);
+        started = true;
+      } else {
+        ctx.lineTo(pt.x, pt.y);
+      }
+    }
+    if (started) {
+      ctx.strokeStyle = 'rgba(255, 232, 148, 0.85)';
+      ctx.lineWidth = 18;
+      ctx.stroke();
+      ctx.strokeStyle = '#FFF9DF';
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+    }
+
+    // Glowing spearhead orb at the leading edge of the wave.
+    spline.getPointAt(headS, pt);
+    const g = ctx.createRadialGradient(pt.x, pt.y, 2, pt.x, pt.y, 38);
+    g.addColorStop(0, 'rgba(255, 250, 224, 0.98)');
+    g.addColorStop(0.45, 'rgba(255, 206, 92, 0.65)');
+    g.addColorStop(1, 'rgba(255, 206, 92, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 38, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
   private drawMagneticTethers(
     ctx: CanvasRenderingContext2D,
     spline: SplinePath,
@@ -1629,10 +1715,25 @@ export class GameRenderer {
       const highlightMatch = hasMatches && this.matchSet.has(i);
       const highlightBlast = hasBlasts && this.blastSet.has(i);
 
+      // Subtle danger shiver on frontmost 4 orbs when approaching vortex sink.
+      let shiverX = 0;
+      let shiverY = 0;
+      if (
+        !st.reducedMotion &&
+        st.freezeTimer <= 0 &&
+        st.vortexBreachProgress <= 0 &&
+        st.dangerRatio >= 0.78 &&
+        i >= orbs.length - 4
+      ) {
+        const intensity = Math.min(1, (st.dangerRatio - 0.78) / 0.18) * 1.9;
+        shiverX = Math.sin(time * 42 + orb.uid * 1.7) * intensity;
+        shiverY = Math.cos(time * 38 + orb.uid * 2.3) * intensity * 0.75;
+      }
+
       if (highlightMatch || highlightBlast) {
         ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, ORB_RADIUS + 4.5 + Math.sin(time * 12) * 1.2, 0, Math.PI * 2);
+        ctx.arc(x + shiverX, y + shiverY, ORB_RADIUS + 4.5 + Math.sin(time * 12) * 1.2, 0, Math.PI * 2);
         ctx.strokeStyle = highlightBlast ? '#FF8B3E' : '#FFE48E';
         ctx.lineWidth = 3.2;
         ctx.stroke();
@@ -1640,8 +1741,19 @@ export class GameRenderer {
       }
 
       ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(x + shiverX, y + shiverY);
       ctx.scale(sScale, sScale);
+
+      // Elastic marble-clack squash-stretch along track tangent when gaps collide.
+      if (orb.clackTimer && orb.clackTimer > 0) {
+        const ct = orb.clackTimer / 0.22;
+        const wave = Math.sin(ct * Math.PI * 2.2) * ct;
+        const tan = spline.getTangentAt(clampedS, this.tmpTan);
+        const tang = Math.atan2(tan.y, tan.x);
+        ctx.rotate(tang);
+        ctx.scale(1 - 0.12 * wave, 1 + 0.15 * wave);
+        ctx.rotate(-tang);
+      }
 
       // Gentle rolling glyph angle proportional to distance rolled.
       const sprite = sprites[orb.color];
@@ -1655,9 +1767,24 @@ export class GameRenderer {
         ctx.drawImage(this.obsidianOverlay, -half, -half, drawSize, drawSize);
       }
 
-      // Embedded track power-up orb: bold icon + radial 12s pie-countdown ring!
+      // Embedded track power-up orb: bold icon + radial 12s pie-countdown ring + diagonal shine sweep!
       if (orb.powerUp) {
         this.drawTrackPowerUpOverlay(ctx, orb.powerUp, orb.powerUpTimer, time);
+        if (!st.reducedMotion) {
+          const cycle = (time + orb.uid * 0.73) % 2.4;
+          if (cycle < 0.55) {
+            const p = cycle / 0.55;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(0, 0, ORB_RADIUS - 2, 0, Math.PI * 2);
+            ctx.clip();
+            const sx = -32 + p * 64;
+            ctx.rotate(-Math.PI * 0.25);
+            ctx.fillStyle = 'rgba(255, 250, 224, 0.34)';
+            ctx.fillRect(sx - 5, -30, 10, 60);
+            ctx.restore();
+          }
+        }
       }
 
       // Spawn/reroll shimmer halo.
@@ -1834,27 +1961,60 @@ export class GameRenderer {
     ctx.save();
     ctx.translate(p.x, p.y);
 
-    // Subtle motion trail aligned with velocity.
-    const speed = Math.hypot(p.vx, p.vy) || 1;
-    const ux = -p.vx / speed;
-    const uy = -p.vy / speed;
-    const trailGrad = ctx.createLinearGradient(0, 0, ux * 42, uy * 42);
-    const trailCol = p.powerUp === 'blast'
-      ? 'rgba(255, 174, 72, 0.58)'
+    // Tapered glowing comet ribbon trail using recent positions (gold-charged after bank ricochets!).
+    const isGoldBank = p.bounces >= 1;
+    const baseRgb = p.powerUp === 'blast'
+      ? '255, 168, 62'
       : p.powerUp === 'zap'
-        ? 'rgba(89, 232, 186, 0.62)'
+        ? '89, 232, 186'
         : p.powerUp === 'convert'
-          ? 'rgba(240, 140, 75, 0.6)'
-          : 'rgba(255, 224, 158, 0.4)';
-    trailGrad.addColorStop(0, trailCol);
-    trailGrad.addColorStop(1, 'rgba(255, 224, 158, 0)');
-    ctx.strokeStyle = trailGrad;
-    ctx.lineWidth = p.powerUp ? 28 : 20;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(ux * 42, uy * 42);
-    ctx.stroke();
+          ? '240, 140, 75'
+          : p.isPrism
+            ? '255, 244, 184'
+            : p.bounces >= 2
+              ? '255, 238, 128'
+              : isGoldBank
+                ? '255, 212, 102'
+                : '255, 224, 158';
+    const maxW = p.powerUp ? 28 : p.bounces >= 2 ? 26 : isGoldBank ? 22 : 18;
+    const trailPts = p.trail;
+    if (trailPts.length >= 2) {
+      ctx.lineCap = 'round';
+      for (let i = 1; i < trailPts.length; i++) {
+        const frac = i / trailPts.length;
+        const p0 = trailPts[i - 1];
+        const p1 = trailPts[i];
+        ctx.strokeStyle = `rgba(${baseRgb}, ${(0.08 + frac * (isGoldBank ? 0.62 : 0.42)).toFixed(3)})`;
+        ctx.lineWidth = Math.max(2, maxW * frac);
+        ctx.beginPath();
+        ctx.moveTo(p0.x - p.x, p0.y - p.y);
+        ctx.lineTo(p1.x - p.x, p1.y - p.y);
+        ctx.stroke();
+      }
+    } else {
+      const speed = Math.hypot(p.vx, p.vy) || 1;
+      const ux = -p.vx / speed;
+      const uy = -p.vy / speed;
+      const trailGrad = ctx.createLinearGradient(0, 0, ux * 42, uy * 42);
+      trailGrad.addColorStop(0, `rgba(${baseRgb}, 0.56)`);
+      trailGrad.addColorStop(1, `rgba(${baseRgb}, 0)`);
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = maxW;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(ux * 42, uy * 42);
+      ctx.stroke();
+    }
+
+    // Double-bank corona glow around ricocheted orb.
+    if (isGoldBank) {
+      ctx.beginPath();
+      ctx.arc(0, 0, ORB_RADIUS + (p.bounces >= 2 ? 7 : 4.5), 0, Math.PI * 2);
+      ctx.strokeStyle = p.bounces >= 2 ? 'rgba(255, 246, 178, 0.9)' : 'rgba(255, 214, 108, 0.65)';
+      ctx.lineWidth = p.bounces >= 2 ? 3.5 : 2.2;
+      ctx.stroke();
+    }
 
     if (p.powerUp === 'blast') {
       if (this.blastSprite) {
@@ -1998,6 +2158,55 @@ export class GameRenderer {
     ctx.save();
     ctx.translate(tx, ty);
 
+    // Pre-compute charge & armed power-up for ground aura + lotus halo.
+    const chargeFrac = Math.max(0, Math.min(1, charge / CHARGE_MAX));
+    const isFull = charge >= CHARGE_MAX || chargeFlashTimer > 0;
+    const isHigh = chargeFrac >= 0.75;
+    const armedTypeAura = armedSocket !== null ? sockets[armedSocket] : null;
+
+    // Element-themed armed ground aura beneath turret pedestal.
+    if (armedTypeAura) {
+      const spec = POWERUP_SPECS[armedTypeAura];
+      const pulse = st.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(time * 7.2);
+      const auraR = 68 + pulse * 6;
+      const ag = ctx.createRadialGradient(0, 0, 42, 0, 0, auraR + 10);
+      ag.addColorStop(0, spec.color + '00');
+      ag.addColorStop(0.55, spec.color + '44');
+      ag.addColorStop(1, spec.glow + '00');
+      ctx.fillStyle = ag;
+      ctx.beginPath();
+      ctx.arc(0, 0, auraR + 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      if (!st.reducedMotion) ctx.rotate(time * (armedTypeAura === 'rewind' ? -1.4 : 1.1));
+      ctx.strokeStyle = spec.glow;
+      ctx.globalAlpha = 0.55 + pulse * 0.35;
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash(armedTypeAura === 'pierce' ? [18, 12] : [9, 9]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 64 + pulse * 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Slow-rotating 8-point golden lotus halo when Prism Core Charge is full.
+    if (isFull) {
+      ctx.save();
+      if (!st.reducedMotion) ctx.rotate(time * 0.55);
+      ctx.strokeStyle = 'rgba(255, 232, 148, 0.45)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * 58, Math.sin(a) * 58);
+        ctx.lineTo(Math.cos(a) * 69, Math.sin(a) * 69);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Dais shadow.
     ctx.beginPath();
     ctx.arc(0, 5, 58, 0, Math.PI * 2);
@@ -2014,9 +2223,6 @@ export class GameRenderer {
     ctx.stroke();
 
     // 12 carved bronze lotus petal notches surrounding Charge Ring.
-    const chargeFrac = Math.max(0, Math.min(1, charge / CHARGE_MAX));
-    const isFull = charge >= CHARGE_MAX || chargeFlashTimer > 0;
-    const isHigh = chargeFrac >= 0.75;
     const wispHit = st.lotusPulseTimer > 0 ? st.lotusPulseTimer / 0.22 : 0;
     const petalBloom = (isFull ? 3.2 + 1.8 * Math.sin(time * 6.0) : isHigh ? 1.0 + 1.0 * Math.sin(time * 4.2) : 0) + wispHit * 3.0;
     const petalPulse = isFull ? 0.65 + 0.35 * Math.sin(time * 6.2) : isHigh ? 0.35 + 0.25 * Math.sin(time * 4.2) : 0;
@@ -2207,6 +2413,19 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.ellipse(0, 0, p.size * 1.15, p.size * 0.55, 0, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'shell') {
+        // Curved dark metallic Obsidian Shell arc fragment with silver specular rim.
+        ctx.strokeStyle = '#38404B';
+        ctx.lineWidth = Math.max(2.2, p.size * 0.62);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * 1.15, -0.75, 0.75);
+        ctx.stroke();
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(1.2, p.size * 0.24);
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * 1.24, -0.65, 0.65);
+        ctx.stroke();
       } else {
         ctx.fillStyle = p.color;
         ctx.beginPath();
@@ -2351,6 +2570,10 @@ export class GameRenderer {
     biome: BiomeId,
     time: number,
     frozen: boolean,
+    dangerRatio: number,
+    chainLevel: number,
+    breaching: boolean,
+    reducedMotion: boolean,
   ): void {
     ctx.save();
     if (biome === 'emerald') {
@@ -2410,6 +2633,31 @@ export class GameRenderer {
       fGrad.addColorStop(1, 'rgba(92, 225, 230, 0.22)');
       ctx.globalAlpha = 1;
       ctx.fillStyle = fGrad;
+      ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+    }
+
+    // Subtle combo escalation warm gold rim glow (chainLevel >= 2).
+    if (chainLevel >= 2) {
+      const comboStrength = Math.min(1, (chainLevel - 1) / 3);
+      const pulse = reducedMotion ? 0.6 : 0.6 + 0.4 * Math.sin(time * 6.5);
+      const cGrad = ctx.createRadialGradient(ARENA_W * 0.5, ARENA_H * 0.5, 260, ARENA_W * 0.5, ARENA_H * 0.5, 585);
+      cGrad.addColorStop(0, 'rgba(255, 220, 120, 0)');
+      cGrad.addColorStop(1, `rgba(255, 214, 96, ${(0.12 + 0.14 * comboStrength) * pulse})`);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = cGrad;
+      ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+    }
+
+    // Subtle calm coral heartbeat vignette when track approaches Vortex Sink (>= 72% danger).
+    if (!frozen && (dangerRatio >= 0.72 || breaching)) {
+      const sev = breaching ? 1 : Math.min(1, (dangerRatio - 0.72) / 0.25);
+      const hz = 2.6 + sev * 3.8;
+      const beat = reducedMotion ? 0.65 : 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(time * hz));
+      const dGrad = ctx.createRadialGradient(ARENA_W * 0.5, ARENA_H * 0.5, 250, ARENA_W * 0.5, ARENA_H * 0.5, 590);
+      dGrad.addColorStop(0, 'rgba(235, 76, 62, 0)');
+      dGrad.addColorStop(1, `rgba(235, 76, 62, ${(0.08 + 0.2 * sev) * beat})`);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = dGrad;
       ctx.fillRect(0, 0, ARENA_W, ARENA_H);
     }
     ctx.restore();

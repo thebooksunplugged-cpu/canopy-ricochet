@@ -48,6 +48,7 @@ import {
   SHOT_HIT_RADIUS,
   SHOT_SPEED,
   SHOT_SUBSTEPS,
+  STAGE_CLEAR_ANIM,
   STRIKE_COUNT,
   StageResultStats,
   TOUCH_EPS,
@@ -177,20 +178,29 @@ export class GameEngine {
   private time = 0;
   private hudThrottle = 0;
   private dangerTickTimer = 0;
-  private endingState: 'none' | 'breach' | 'cleared' | 'breather' = 'none';
+  private endingState: 'none' | 'breach' | 'clear_anim' | 'cleared' | 'breather' = 'none';
   private endingTimer = 0;
+  private clearPetalTimer = 0;
   private breachSpeed = 0;
   private breachAfterTimer = 0;
   private breachSwallowCount = 0;
   private breachProgressPctSnapshot = 0;
   private activeRun = false;
   private inMenuBackground = true;
+  private reducedMotionQuery: MediaQueryList | null = null;
 
   readonly pauseFlags: PauseFlags = { user: false, system: false };
 
   constructor(audio: SoundEngine, callbacks: EngineCallbacks) {
     this.audio = audio;
     this.cb = callbacks;
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        this.reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      } catch {
+        this.reducedMotionQuery = null;
+      }
+    }
 
     // Pre-allocate object pools to keep peak JS heap tiny and avoid GC pauses.
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -583,7 +593,16 @@ export class GameEngine {
       bounces: 0,
       lastBumperId: -1,
       age: 0,
+      trail: [{ x: mx, y: my }],
     });
+
+    const muzzleColor = powerUp
+      ? POWERUP_SPECS[powerUp].glow
+      : isPrism
+        ? '#FFF4B8'
+        : ORB_COLORS[color].light;
+    this.spawnRing(mx, my, 18, muzzleColor, 0.2);
+    this.spawnBurst(mx, my, muzzleColor, 5, 'spark');
 
     this.recoilOffset = 8;
     this.fireCooldown = 0.14;
@@ -680,6 +699,24 @@ export class GameEngine {
       if (this.endingTimer <= 0) {
         this.loadEndlessWave(this.wave + 1);
         this.emitHud();
+      }
+      return;
+    }
+
+    // Handle brisk Stage Clear golden wave sweep & Sun-Lotus petal celebration.
+    if (this.endingState === 'clear_anim') {
+      this.endingTimer += dt;
+      this.clearPetalTimer -= dt;
+      if (this.clearPetalTimer <= 0) {
+        this.clearPetalTimer = 0.14;
+        this.spawnBurst(this.turretPos.x, this.turretPos.y, '#FFE48E', 5, 'petal');
+        this.spawnBurst(this.turretPos.x, this.turretPos.y, '#FFF8D6', 3, 'spark');
+      }
+      if (this.endingTimer >= STAGE_CLEAR_ANIM) {
+        this.endingState = 'cleared';
+        this.activeRun = false;
+        this.audio.setGameplayActive(false);
+        this.cb.onStageClear(this.buildResultStats(true));
       }
       return;
     }
@@ -802,6 +839,9 @@ export class GameEngine {
         orb.visS = orb.s;
       }
       if (orb.shimmerTimer > 0) orb.shimmerTimer = Math.max(0, orb.shimmerTimer - dt);
+      if (orb.clackTimer && orb.clackTimer > 0) {
+        orb.clackTimer = Math.max(0, orb.clackTimer - dt);
+      }
 
       if (orb.powerUp) {
         orb.powerUpTimer -= dt;
@@ -919,6 +959,7 @@ export class GameEngine {
             this.onGapClosed(segEnd, segEnd + 1, true);
           } else {
             this.chainLevel = 0;
+            this.onGapClosed(segEnd, segEnd + 1, false);
             this.audio.playInsert();
           }
         }
@@ -956,6 +997,16 @@ export class GameEngine {
 
   private onGapClosed(leftIdx: number, rightIdx: number, magnetic: boolean): void {
     if (leftIdx < 0 || rightIdx >= this.orbs.length) return;
+    const left = this.orbs[leftIdx];
+    const right = this.orbs[rightIdx];
+    if (left && right) {
+      left.clackTimer = 0.22;
+      right.clackTimer = 0.22;
+      const seamPt = this.spline.getPointAt(Math.max(0, (left.s + right.s) * 0.5));
+      this.spawnBurst(seamPt.x, seamPt.y, '#C8C2AE', 6, 'dot');
+      this.spawnRing(seamPt.x, seamPt.y, magnetic ? 32 : 22, magnetic ? '#FFE48E' : '#D9D2BC', 0.26);
+      this.triggerShake(magnetic ? 1.8 : 1.1, 0.06);
+    }
     if (magnetic) {
       const prevChain = this.chainLevel;
       this.chainLevel += 1;
@@ -1124,6 +1175,12 @@ export class GameEngine {
         p.x += p.vx * subDt;
         p.y += p.vy * subDt;
 
+        // Short history of positions for tapered comet ribbon trail (capped at 7).
+        if (step === SHOT_SUBSTEPS - 1) {
+          p.trail.push({ x: p.x, y: p.y });
+          if (p.trail.length > 7) p.trail.shift();
+        }
+
         // Silent despawn outside arena bounds (no wall bouncing!).
         if (p.x < -30 || p.x > ARENA_W + 30 || p.y < -30 || p.y > ARENA_H + 30) {
           this.spawnBurst(Math.max(4, Math.min(ARENA_W - 4, p.x)), Math.max(4, Math.min(ARENA_H - 4, p.y)), '#B8B8A8', 4, 'dot');
@@ -1171,13 +1228,15 @@ export class GameEngine {
             p.vy = refl.vy * speed;
             p.bounces += 1;
             p.lastBumperId = b.id;
+            p.trail.push({ x: tmpClosest.x, y: tmpClosest.y });
+            if (p.trail.length > 7) p.trail.shift();
 
             b.springTimer = 0.12;
             b.flashTimer = 0.22;
-            this.triggerShake(1.6, 0.06);
+            this.triggerShake(p.bounces >= 2 ? 2.4 : 1.6, 0.07);
             this.audio.playRicochet(p.bounces);
-            this.spawnRing(tmpClosest.x, tmpClosest.y, 24, '#FFE09E', 0.28);
-            this.spawnBurst(tmpClosest.x, tmpClosest.y, '#FFE09E', 9, 'spark');
+            this.spawnRing(tmpClosest.x, tmpClosest.y, p.bounces >= 2 ? 32 : 24, p.bounces >= 2 ? '#FFF3BA' : '#FFE09E', 0.3);
+            this.spawnBurst(tmpClosest.x, tmpClosest.y, p.bounces >= 2 ? '#FFF6CE' : '#FFE09E', 13, 'spark');
             this.haptic(12);
             break;
           }
@@ -1246,7 +1305,7 @@ export class GameEngine {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.06);
       this.triggerShake(4.5, 0.14);
       this.audio.playArmorCrack();
-      this.spawnBurst(orbPt.x, orbPt.y, '#69727E', 14, 'shard');
+      this.spawnArmorShatter(orbPt.x, orbPt.y);
       this.spawnPopup(orbPt.x, orbPt.y - 12, `+${pts}`, bankMult > 1 ? `ARMOR CRACK ×${bankMult}` : 'ARMOR CRACK', '#D8E2EB', 0.95);
       this.haptic(20);
       if (bankMult > 1) {
@@ -1418,7 +1477,7 @@ export class GameEngine {
       this.orbs[aIdx].armor = 0;
       armorBonusPts += 100;
       const pt = this.spline.getPointAt(Math.max(0, this.orbs[aIdx].s));
-      this.spawnBurst(pt.x, pt.y, '#6E7782', 12, 'shard');
+      this.spawnArmorShatter(pt.x, pt.y);
       this.audio.playArmorCrack();
       this.addCharge(6);
     }
@@ -1625,6 +1684,8 @@ export class GameEngine {
       if (o.armor > 0) {
         o.armor = 0;
         armorCracked++;
+        const apt = this.spline.getPointAt(Math.max(0, o.s));
+        this.spawnArmorShatter(apt.x, apt.y);
       }
       o.color = targetColor;
       o.shimmerTimer = 0.5;
@@ -1929,11 +1990,17 @@ export class GameEngine {
         return;
       }
 
-      this.endingState = 'cleared';
-      this.activeRun = false;
-      this.audio.setGameplayActive(false);
+      this.endingState = 'clear_anim';
+      this.endingTimer = 0;
+      this.clearPetalTimer = 0;
+      this.projectiles = [];
+      this.rewindTimer = 0;
+      this.freezeTimer = 0;
+      this.spawnRing(this.turretPos.x, this.turretPos.y, 72, '#FFE694', 0.65);
+      this.spawnBurst(this.turretPos.x, this.turretPos.y, '#FFE694', 18, 'petal');
+      this.spawnBurst(this.turretPos.x, this.turretPos.y, '#FFF8D6', 12, 'spark');
       this.audio.playStageClear();
-      this.cb.onStageClear(this.buildResultStats(true));
+      this.emitHud();
       return;
     }
 
@@ -2083,6 +2150,12 @@ export class GameEngine {
       inMenuBackground: this.inMenuBackground,
       barrelGuardTimer: this.barrelGuardTimer,
       lotusPulseTimer: this.lotusPulseTimer,
+      chainLevel: this.chainLevel,
+      clearSweepProgress:
+        this.endingState === 'clear_anim'
+          ? Math.min(1, this.endingTimer / STAGE_CLEAR_ANIM)
+          : 0,
+      reducedMotion: this.reducedMotionQuery?.matches ?? false,
     };
   }
 
@@ -2094,23 +2167,37 @@ export class GameEngine {
       const p = this.particles[i];
       if (p.active) continue;
       const a = Math.random() * Math.PI * 2;
-      const spd = kind === 'spark' ? 140 + Math.random() * 210 : 75 + Math.random() * 170;
+      const spd = kind === 'spark'
+        ? 140 + Math.random() * 210
+        : kind === 'shell'
+          ? 120 + Math.random() * 130
+          : 75 + Math.random() * 170;
       p.active = true;
       p.x = x;
       p.y = y;
       p.vx = Math.cos(a) * spd;
       p.vy = Math.sin(a) * spd;
-      p.size = kind === 'petal' ? 6 + Math.random() * 4 : kind === 'shard' ? 5 + Math.random() * 5 : 4 + Math.random() * 4;
+      p.size = kind === 'petal'
+        ? 6 + Math.random() * 4
+        : kind === 'shell'
+          ? 6 + Math.random() * 3.5
+          : kind === 'shard'
+            ? 5 + Math.random() * 5
+            : 4 + Math.random() * 4;
       p.alpha = 1;
       p.life = 0;
-      p.maxLife = kind === 'petal' ? 0.55 + Math.random() * 0.25 : 0.28 + Math.random() * 0.22;
+      p.maxLife = kind === 'petal'
+        ? 0.55 + Math.random() * 0.25
+        : kind === 'shell'
+          ? 0.42 + Math.random() * 0.2
+          : 0.28 + Math.random() * 0.22;
       p.color = color;
       p.stroke = '';
       p.kind = kind;
       p.rot = a;
-      p.vRot = (Math.random() - 0.5) * 9;
+      p.vRot = (Math.random() - 0.5) * (kind === 'shell' ? 14 : 9);
       p.drag = kind === 'petal' ? 0.91 : 0.93;
-      p.gravity = kind === 'shard' ? 260 : kind === 'petal' ? 40 : 80;
+      p.gravity = kind === 'shell' ? 340 : kind === 'shard' ? 260 : kind === 'petal' ? 40 : 80;
       spawned++;
     }
   }
@@ -2265,10 +2352,18 @@ export class GameEngine {
     }
   }
 
+  private spawnArmorShatter(x: number, y: number): void {
+    this.spawnRing(x, y, 30, '#DCE6F0', 0.28);
+    this.spawnBurst(x, y, '#B8C4D4', 8, 'shell');
+    this.spawnBurst(x, y, '#E4EEF7', 5, 'spark');
+  }
+
   private triggerShake(mag: number, duration: number): void {
+    const scale = this.reducedMotionQuery?.matches ? 0.3 : 1;
+    const adjMag = mag * scale;
     const currentAmp = this.shakeTimer > 0 ? this.shakeMag * (this.shakeTimer / this.shakeDuration) : 0;
-    if (mag >= currentAmp) {
-      this.shakeMag = mag;
+    if (adjMag >= currentAmp) {
+      this.shakeMag = adjMag;
       this.shakeDuration = Math.max(0.01, duration);
       this.shakeTimer = this.shakeDuration;
     } else if (duration > this.shakeTimer) {

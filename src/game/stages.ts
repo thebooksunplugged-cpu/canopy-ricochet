@@ -773,10 +773,10 @@ export const STAGES: readonly StageDef[] = [
     hook: 'High corner precision + REWIND timing',
     controlPoints: makeRectSpiral(360, 505, 540, 650, 74, 82, 1.82, -1),
     bumpers: [
-      bmp(1, 118, 210, 205, 165),
-      bmp(2, 515, 165, 602, 210),
-      bmp(3, 118, 795, 205, 838),
-      bmp(4, 515, 838, 602, 795),
+      bmp(1, 272, 412, 326, 378),
+      bmp(2, 394, 378, 448, 412),
+      bmp(3, 272, 628, 326, 656),
+      bmp(4, 394, 656, 448, 628),
     ],
   },
   {
