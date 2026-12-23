@@ -6,6 +6,7 @@ import {
   BumperDef,
   BumperRuntime,
   BounceNode,
+  CONVERT_RADIUS_ORBS,
   ChainOrb,
   HIT_DIST,
   HitPreview,
@@ -14,8 +15,10 @@ import {
   RaySegment,
   S_ORB,
   SHOT_HIT_RADIUS,
+  STRIKE_COUNT,
   TOUCH_EPS,
   Vec2,
+  ZAP_MAX_TARGETS,
 } from './types';
 
 export function buildBumperRuntime(def: BumperDef): BumperRuntime {
@@ -281,6 +284,38 @@ function previewMatchesForInsert(
   return [];
 }
 
+/** Indices of up to `count` frontmost visible orbs closest to the Vortex Sink. */
+export function getStrikeTargetIndices(orbs: readonly ChainOrb[], count = STRIKE_COUNT): number[] {
+  const out: number[] = [];
+  for (let i = orbs.length - 1; i >= 0 && out.length < count; i--) {
+    if (orbs[i].s >= -10) out.push(i);
+  }
+  return out;
+}
+
+/** Indices around `hitIdx` (±CONVERT_RADIUS_ORBS) converted by Color Shift. */
+export function getConvertTargetIndices(orbs: readonly ChainOrb[], hitIdx: number): number[] {
+  const out: number[] = [];
+  if (hitIdx < 0 || hitIdx >= orbs.length) return out;
+  const lo = Math.max(0, hitIdx - CONVERT_RADIUS_ORBS);
+  const hi = Math.min(orbs.length - 1, hitIdx + CONVERT_RADIUS_ORBS);
+  for (let i = lo; i <= hi; i++) {
+    if (orbs[i].s >= -10) out.push(i);
+  }
+  return out;
+}
+
+/** Up to `ZAP_MAX_TARGETS` visible orbs sharing `targetColor`, prioritizing closest to Vortex Sink. */
+export function getZapTargetIndices(orbs: readonly ChainOrb[], targetColor: number): number[] {
+  const out: number[] = [];
+  for (let i = orbs.length - 1; i >= 0 && out.length < ZAP_MAX_TARGETS; i--) {
+    if (orbs[i].s >= -10 && orbs[i].color === targetColor) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
 /**
  * Full analytical raycast preview matching projectile physics & bumper bounce rules.
  */
@@ -316,6 +351,25 @@ export function computeAimPreview(
   let matchIndices: number[] = [];
   let blastIndices: number[] = [];
 
+  if (activePowerUp === 'strike') {
+    return {
+      segments,
+      bounceNodes,
+      hitOrbIndex: -1,
+      hitBumperCount: 0,
+      hitPoint: null,
+      insertIndex: -1,
+      insertSide: 'ahead',
+      ghostPos: null,
+      matchIndices,
+      blastIndices: getStrikeTargetIndices(orbs, STRIKE_COUNT),
+      blockedByLimit: false,
+    };
+  }
+
+  const isPierce = activePowerUp === 'pierce';
+  const pierceHitSet = isPierce ? new Set<number>() : null;
+
   for (let iter = 0; iter <= MAX_BOUNCES; iter++) {
     let bestT = intersectRayArenaExit(ox, oy, dx, dy);
     let hitType: 'none' | 'orb' | 'bumper' = 'none';
@@ -323,16 +377,18 @@ export function computeAimPreview(
     let bestBumper: BumperRuntime | null = null;
     let bestBounce: { t: number; nx: number; ny: number; hx: number; hy: number } | null = null;
 
-    // Check orbs (only those already entered past gate s >= 0).
-    for (let i = 0; i < orbs.length; i++) {
-      const orb = orbs[i];
-      if (orb.s < -10) continue;
-      spline.getPointAt(Math.max(0, orb.s), tmpPt);
-      const t = intersectRayCircle(ox, oy, dx, dy, tmpPt.x, tmpPt.y, HIT_DIST);
-      if (t < bestT) {
-        bestT = t;
-        hitType = 'orb';
-        bestOrbIdx = i;
+    // For normal/targeted projectiles, stop at first orb; Sunbeam Piercer cuts right through orbs!
+    if (!isPierce) {
+      for (let i = 0; i < orbs.length; i++) {
+        const orb = orbs[i];
+        if (orb.s < -10) continue;
+        spline.getPointAt(Math.max(0, orb.s), tmpPt);
+        const t = intersectRayCircle(ox, oy, dx, dy, tmpPt.x, tmpPt.y, HIT_DIST);
+        if (t < bestT) {
+          bestT = t;
+          hitType = 'orb';
+          bestOrbIdx = i;
+        }
       }
     }
 
@@ -346,6 +402,19 @@ export function computeAimPreview(
         hitType = 'bumper';
         bestBumper = b;
         bestBounce = res;
+      }
+    }
+
+    // Collect every orb intersected by this Sunbeam Piercer segment.
+    if (isPierce && pierceHitSet) {
+      for (let i = 0; i < orbs.length; i++) {
+        const orb = orbs[i];
+        if (orb.s < -10) continue;
+        spline.getPointAt(Math.max(0, orb.s), tmpPt);
+        const t = intersectRayCircle(ox, oy, dx, dy, tmpPt.x, tmpPt.y, HIT_DIST + 4);
+        if (t < bestT) {
+          pierceHitSet.add(i);
+        }
       }
     }
 
@@ -380,6 +449,10 @@ export function computeAimPreview(
             blastIndices.push(i);
           }
         }
+      } else if (activePowerUp === 'convert') {
+        blastIndices = getConvertTargetIndices(orbs, bestOrbIdx);
+      } else if (activePowerUp === 'zap') {
+        blastIndices = getZapTargetIndices(orbs, orb.color);
       } else if (activePowerUp !== 'freeze' && activePowerUp !== 'rewind') {
         const isPrism = shotIsPrism || activePowerUp === 'prism';
         matchIndices = previewMatchesForInsert(orbs, insertIndex, insertSide, orb.armor > 0, shotColor, isPrism);
@@ -389,7 +462,7 @@ export function computeAimPreview(
 
     if (hitType === 'bumper' && bestBumper && bestBounce) {
       if (bounceCount >= MAX_BOUNCES) {
-        blockedByLimit = true;
+        blockedByLimit = !isPierce;
         hitPoint = { x: ex, y: ey };
         if (activePowerUp === 'blast') {
           const r2 = BLAST_RADIUS * BLAST_RADIUS;
@@ -421,6 +494,10 @@ export function computeAimPreview(
     }
 
     break;
+  }
+
+  if (isPierce && pierceHitSet) {
+    blastIndices = Array.from(pierceHitSet);
   }
 
   return {

@@ -5,7 +5,7 @@
       "status": "PASS",
       "severity": null,
       "details": {
-        "load_ms": 832.5,
+        "load_ms": 825.6,
         "events": [
           "firstFrameReady",
           "loadData:start:1",
@@ -13,10 +13,10 @@
           "gameReady"
         ],
         "timestamps": {
-          "firstFrameReady": 165,
-          "gameReady": 399,
-          "loadDataStart": 165.5,
-          "loadDataEnd": 165.59999999962747
+          "firstFrameReady": 156.09999999962747,
+          "gameReady": 410.2999999988824,
+          "loadDataStart": 156.69999999925494,
+          "loadDataEnd": 156.7999999988824
         }
       }
     },
@@ -44,7 +44,7 @@
         "external_requests": [],
         "local_assets": [
           "/",
-          "/assets/app-usphp0Sf.js",
+          "/assets/app-wXEqc7JQ.js",
           "/assets/index-DtcAuEw7.css",
           "/assets/biome_emerald.webp"
         ],
@@ -160,17 +160,17 @@
       "severity": null,
       "details": {
         "landscape": {
-          "js_heap_used_mb": 4.56,
-          "js_heap_total_mb": 8.38
+          "js_heap_used_mb": 4.06,
+          "js_heap_total_mb": 6.88
         },
         "portrait": {
-          "load_ms": 832.5,
-          "js_heap_used_mb": 4.84,
-          "js_heap_total_mb": 6.13
+          "load_ms": 825.6,
+          "js_heap_used_mb": 4.71,
+          "js_heap_total_mb": 5.63
         },
         "perf_memory": {
-          "usedMB": 3.89,
-          "totalMB": 8.63
+          "usedMB": 4.4,
+          "totalMB": 7.2
         }
       }
     },
@@ -187,7 +187,7 @@
         "external_requests": [],
         "local_assets": [
           "/",
-          "/assets/app-usphp0Sf.js",
+          "/assets/app-wXEqc7JQ.js",
           "/assets/index-DtcAuEw7.css",
           "/assets/biome_emerald.webp"
         ],
@@ -200,10 +200,10 @@
       "severity": null,
       "details": {
         "timestamps": {
-          "firstFrameReady": 74.8999999994412,
-          "gameReady": 2644.899999999441,
-          "loadDataStart": 75.3999999994412,
-          "loadDataEnd": 2575.7999999998137
+          "firstFrameReady": 68.20000000111759,
+          "gameReady": 2649.60000000149,
+          "loadDataStart": 68.70000000111759,
+          "loadDataEnd": 2569.2000000011176
         },
         "saveData_calls": 0,
         "subtitle": "6 / 72 \u2605 \u00b7 10,900 PTS",
@@ -233,16 +233,16 @@
   ],
   "metrics": {
     "portrait": {
-      "load_ms": 832.5,
-      "js_heap_used_mb": 4.84,
-      "js_heap_total_mb": 6.13
+      "load_ms": 825.6,
+      "js_heap_used_mb": 4.71,
+      "js_heap_total_mb": 5.63
     },
     "landscape": {
-      "load_ms": 358.9,
-      "js_heap_used_mb": 4.56,
-      "js_heap_total_mb": 8.38,
-      "first_frame_ms": 75.8,
-      "game_ready_ms": 159.7
+      "load_ms": 351.9,
+      "js_heap_used_mb": 4.06,
+      "js_heap_total_mb": 6.88,
+      "first_frame_ms": 67.7,
+      "game_ready_ms": 146.6
     }
   },
   "screenshots": [

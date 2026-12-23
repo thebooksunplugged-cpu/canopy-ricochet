@@ -15,6 +15,7 @@ import {
   ORB_RADIUS,
   POWERUP_SPECS,
   Particle,
+  PowerBeamFx,
   PowerUpBadge,
   PowerUpType,
   Projectile,
@@ -48,6 +49,7 @@ export interface RenderState {
   particles: readonly Particle[];
   popups: readonly FloatingPopup[];
   wisps: readonly ChargeWisp[];
+  fxList: readonly PowerBeamFx[];
   freezeTimer: number;
   rewindTimer: number;
   dangerRatio: number;
@@ -672,6 +674,9 @@ export class GameRenderer {
 
     // Curved energy wisps flying from popped gems into Sun-Lotus Charge Ring.
     this.drawChargeWisps(ctx, st.wisps);
+
+    // Blazing beams, chain-lightning arcs, and sky bolts from v1.2.0 power-ups.
+    this.drawPowerFx(ctx, st.fxList);
 
     // Pooled VFX particles.
     this.drawParticles(ctx, st.particles);
@@ -1301,42 +1306,93 @@ export class GameRenderer {
       return; // Rewind animated chevrons already pulse along the entire spline!
     }
 
-    // Dotted bounce preview segments (clipped cleanly inside the framed arena).
+    // Canopy Strike shows crisp target crosshairs on the frontmost 5 danger orbs (no ray needed).
+    if (armedType === 'strike') {
+      const pulse = 0.5 + 0.5 * Math.sin(st.time * 8);
+      ctx.save();
+      for (let i = 0; i < pv.blastIndices.length; i++) {
+        const orb = st.orbs[pv.blastIndices[i]];
+        if (!orb) continue;
+        st.spline.getPointAt(Math.max(0, orb.visS), this.tmpPt);
+        ctx.translate(this.tmpPt.x, this.tmpPt.y);
+        ctx.strokeStyle = `rgba(255, 198, 96, ${0.7 + pulse * 0.3})`;
+        ctx.lineWidth = 2.6;
+        const rr = ORB_RADIUS + 5 + pulse * 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, rr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, -rr - 7);
+        ctx.lineTo(0, -rr + 5);
+        ctx.moveTo(0, rr - 5);
+        ctx.lineTo(0, rr + 7);
+        ctx.stroke();
+        ctx.translate(-this.tmpPt.x, -this.tmpPt.y);
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Dotted bounce preview segments (OR blazing golden bouncing laser for Sunbeam Piercer!).
     ctx.save();
     ctx.beginPath();
     ctx.rect(4, 4, ARENA_W - 8, ARENA_H - 8);
     ctx.clip();
-    const dotSpacing = 20;
-    let carry = 0;
-    for (let sIdx = 0; sIdx < pv.segments.length; sIdx++) {
-      const seg = pv.segments[sIdx];
-      const dx = seg.x2 - seg.x1;
-      const dy = seg.y2 - seg.y1;
-      const len = Math.hypot(dx, dy);
-      if (len < 4) continue;
-      const ux = dx / len;
-      const uy = dy / len;
-      const postBounce = seg.bounceIndex > 0;
-      const dotColor = armedType === 'blast'
-        ? 'rgba(255, 178, 86, 0.88)'
-        : armedType === 'prism' || st.shotSlot?.isPrism
-          ? 'rgba(255, 240, 195, 0.9)'
-          : postBounce
-            ? 'rgba(255, 200, 92, 0.88)'
-            : 'rgba(246, 232, 186, 0.54)';
-
-      ctx.fillStyle = dotColor;
-      const startD = sIdx === 0 ? 52 : Math.max(8, carry);
-      let d = startD;
-      while (d < len - 6) {
-        const px = seg.x1 + ux * d;
-        const py = seg.y1 + uy * d;
+    if (armedType === 'pierce') {
+      const pulse = 0.5 + 0.5 * Math.sin(st.time * 7);
+      ctx.lineCap = 'round';
+      for (let sIdx = 0; sIdx < pv.segments.length; sIdx++) {
+        const seg = pv.segments[sIdx];
+        ctx.strokeStyle = `rgba(255, 209, 82, ${0.32 + pulse * 0.14})`;
+        ctx.lineWidth = 14;
         ctx.beginPath();
-        ctx.arc(px, py, postBounce ? 3.8 : 2.9, 0, Math.PI * 2);
-        ctx.fill();
-        d += dotSpacing;
+        ctx.moveTo(seg.x1, seg.y1);
+        ctx.lineTo(seg.x2, seg.y2);
+        ctx.stroke();
+        ctx.strokeStyle = '#FFF6C8';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(seg.x1, seg.y1);
+        ctx.lineTo(seg.x2, seg.y2);
+        ctx.stroke();
       }
-      carry = d - len;
+    } else {
+      const dotSpacing = 20;
+      let carry = 0;
+      for (let sIdx = 0; sIdx < pv.segments.length; sIdx++) {
+        const seg = pv.segments[sIdx];
+        const dx = seg.x2 - seg.x1;
+        const dy = seg.y2 - seg.y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 4) continue;
+        const ux = dx / len;
+        const uy = dy / len;
+        const postBounce = seg.bounceIndex > 0;
+        const dotColor = armedType === 'blast'
+          ? 'rgba(255, 178, 86, 0.88)'
+          : armedType === 'zap'
+            ? 'rgba(89, 232, 186, 0.9)'
+            : armedType === 'convert'
+              ? 'rgba(240, 140, 75, 0.9)'
+              : armedType === 'prism' || st.shotSlot?.isPrism
+                ? 'rgba(255, 240, 195, 0.9)'
+                : postBounce
+                  ? 'rgba(255, 200, 92, 0.88)'
+                  : 'rgba(246, 232, 186, 0.54)';
+
+        ctx.fillStyle = dotColor;
+        const startD = sIdx === 0 ? 52 : Math.max(8, carry);
+        let d = startD;
+        while (d < len - 6) {
+          const px = seg.x1 + ux * d;
+          const py = seg.y1 + uy * d;
+          ctx.beginPath();
+          ctx.arc(px, py, postBounce ? 3.8 : 2.9, 0, Math.PI * 2);
+          ctx.fill();
+          d += dotSpacing;
+        }
+        carry = d - len;
+      }
     }
     ctx.restore();
 
@@ -1704,6 +1760,54 @@ export class GameRenderer {
         ctx.lineTo(ox + r * 0.35, r * 0.62);
         ctx.stroke();
       }
+    } else if (type === 'pierce') {
+      // Bouncing golden sunbeam spear/diamond bolt.
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.15);
+      ctx.lineTo(r * 0.42, 0);
+      ctx.lineTo(0, r * 1.15);
+      ctx.lineTo(-r * 0.42, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.85, 0);
+      ctx.lineTo(r * 0.85, 0);
+      ctx.stroke();
+    } else if (type === 'convert') {
+      // Swapping twin color droplets / cyclic arrows.
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.72, -Math.PI * 0.85, Math.PI * 0.05);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.72, Math.PI * 0.15, Math.PI * 1.05);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-r * 0.35, -r * 0.18, r * 0.25, 0, Math.PI * 2);
+      ctx.arc(r * 0.35, r * 0.18, r * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (type === 'zap') {
+      // Sharp branching lightning bolt.
+      ctx.beginPath();
+      ctx.moveTo(r * 0.18, -r * 1.1);
+      ctx.lineTo(-r * 0.52, r * 0.05);
+      ctx.lineTo(r * 0.05, r * 0.05);
+      ctx.lineTo(-r * 0.22, r * 1.1);
+      ctx.lineTo(r * 0.55, -r * 0.18);
+      ctx.lineTo(-r * 0.04, -r * 0.18);
+      ctx.closePath();
+      ctx.fill();
+    } else if (type === 'strike') {
+      // Triple descending sky bolts onto target bar.
+      for (const ox of [-r * 0.58, 0, r * 0.58]) {
+        ctx.beginPath();
+        ctx.moveTo(ox, -r * 0.92);
+        ctx.lineTo(ox, r * 0.42);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.78, r * 0.78);
+      ctx.lineTo(r * 0.78, r * 0.78);
+      ctx.stroke();
     } else {
       // Prism Core 8-ray sparkle.
       ctx.beginPath();
@@ -1735,10 +1839,17 @@ export class GameRenderer {
     const ux = -p.vx / speed;
     const uy = -p.vy / speed;
     const trailGrad = ctx.createLinearGradient(0, 0, ux * 42, uy * 42);
-    trailGrad.addColorStop(0, p.powerUp === 'blast' ? 'rgba(255, 174, 72, 0.58)' : 'rgba(255, 224, 158, 0.4)');
+    const trailCol = p.powerUp === 'blast'
+      ? 'rgba(255, 174, 72, 0.58)'
+      : p.powerUp === 'zap'
+        ? 'rgba(89, 232, 186, 0.62)'
+        : p.powerUp === 'convert'
+          ? 'rgba(240, 140, 75, 0.6)'
+          : 'rgba(255, 224, 158, 0.4)';
+    trailGrad.addColorStop(0, trailCol);
     trailGrad.addColorStop(1, 'rgba(255, 224, 158, 0)');
     ctx.strokeStyle = trailGrad;
-    ctx.lineWidth = p.powerUp === 'blast' ? 28 : 20;
+    ctx.lineWidth = p.powerUp ? 28 : 20;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -1755,6 +1866,16 @@ export class GameRenderer {
         ctx.fill();
         this.drawPowerUpIcon(ctx, 'blast', 0, 0, 12, '#FFF9D8');
       }
+    } else if (p.powerUp === 'convert' || p.powerUp === 'zap') {
+      const spec = POWERUP_SPECS[p.powerUp];
+      ctx.beginPath();
+      ctx.arc(0, 0, ORB_RADIUS - 1, 0, Math.PI * 2);
+      ctx.fillStyle = p.powerUp === 'convert' ? ORB_COLORS[p.color].fill : spec.accent;
+      ctx.fill();
+      ctx.strokeStyle = spec.glow;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      this.drawPowerUpIcon(ctx, p.powerUp, 0, 0, 11.5, spec.glow);
     } else if (p.isPrism && this.prismSprite) {
       ctx.rotate(time * 4.5);
       ctx.drawImage(this.prismSprite, -half, -half, drawSize, drawSize);
@@ -2010,11 +2131,11 @@ export class GameRenderer {
         ctx.fill();
         this.drawPowerUpIcon(ctx, 'blast', muzzleX, 0, 11.5, '#FFFFFF');
       }
-    } else if (armedType === 'freeze' || armedType === 'rewind') {
+    } else if (armedType === 'freeze' || armedType === 'rewind' || armedType === 'pierce' || armedType === 'zap' || armedType === 'strike' || armedType === 'convert') {
       const spec = POWERUP_SPECS[armedType];
       ctx.beginPath();
       ctx.arc(muzzleX, 0, 20, 0, Math.PI * 2);
-      ctx.fillStyle = spec.accent;
+      ctx.fillStyle = armedType === 'convert' && shotSlot ? ORB_COLORS[shotSlot.color].fill : spec.accent;
       ctx.fill();
       ctx.strokeStyle = spec.glow;
       ctx.lineWidth = 2.6;
@@ -2125,6 +2246,78 @@ export class GameRenderer {
         ctx.fillText(pop.subText, 0, 20);
       }
       ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  private drawPowerFx(ctx: CanvasRenderingContext2D, fxList: readonly PowerBeamFx[]): void {
+    if (fxList.length === 0) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < fxList.length; i++) {
+      const fx = fxList[i];
+      const t = Math.max(0, Math.min(1, fx.life / Math.max(0.001, fx.maxLife)));
+      const alpha = Math.max(0, 1 - t * t);
+      ctx.globalAlpha = alpha;
+
+      if (fx.kind === 'beam') {
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = fx.width * (1.15 - t * 0.65);
+        ctx.beginPath();
+        ctx.moveTo(fx.x1, fx.y1);
+        ctx.lineTo(fx.x2, fx.y2);
+        ctx.stroke();
+
+        ctx.strokeStyle = fx.glow;
+        ctx.lineWidth = Math.max(2, fx.width * 0.34 * (1 - t * 0.45));
+        ctx.beginPath();
+        ctx.moveTo(fx.x1, fx.y1);
+        ctx.lineTo(fx.x2, fx.y2);
+        ctx.stroke();
+      } else if (fx.kind === 'bolt') {
+        // Descending sky pillar bolt from canopy ceiling down onto target orb.
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = fx.width * (1.2 - t * 0.7);
+        ctx.beginPath();
+        ctx.moveTo(fx.x1, fx.y1);
+        ctx.lineTo(fx.x2, fx.y2);
+        ctx.stroke();
+
+        ctx.strokeStyle = fx.glow;
+        ctx.lineWidth = Math.max(2, fx.width * 0.36 * (1 - t * 0.5));
+        ctx.beginPath();
+        ctx.moveTo(fx.x1, fx.y1);
+        ctx.lineTo(fx.x2, fx.y2);
+        ctx.stroke();
+
+        ctx.fillStyle = fx.glow;
+        ctx.beginPath();
+        ctx.arc(fx.x2, fx.y2, (16 + (1 - t) * 14), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Jagged chain-lightning arc between target orbs.
+        const dx = fx.x2 - fx.x1;
+        const dy = fx.y2 - fx.y1;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const segs = 5;
+        ctx.beginPath();
+        ctx.moveTo(fx.x1, fx.y1);
+        for (let s = 1; s < segs; s++) {
+          const f = s / segs;
+          const jitter = Math.sin(fx.seed * 17.3 + s * 6.1 + t * 14) * 16;
+          ctx.lineTo(fx.x1 + dx * f + nx * jitter, fx.y1 + dy * f + ny * jitter);
+        }
+        ctx.lineTo(fx.x2, fx.y2);
+        ctx.strokeStyle = fx.color;
+        ctx.lineWidth = fx.width * (1.1 - t * 0.6);
+        ctx.stroke();
+        ctx.strokeStyle = fx.glow;
+        ctx.lineWidth = Math.max(1.5, fx.width * 0.35);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }

@@ -40,7 +40,33 @@ export const CHARGE_MAX = 100;
 export type BiomeId = 'emerald' | 'amber' | 'moonlit';
 
 export type OrbColor = 0 | 1 | 2 | 3 | 4;
-export type PowerUpType = 'blast' | 'freeze' | 'rewind' | 'prism';
+export type PowerUpType =
+  | 'blast'
+  | 'freeze'
+  | 'rewind'
+  | 'prism'
+  | 'pierce'
+  | 'convert'
+  | 'zap'
+  | 'strike';
+
+export const CONVERT_RADIUS_ORBS = 3;
+export const ZAP_MAX_TARGETS = 8;
+export const STRIKE_COUNT = 5;
+
+export interface PowerBeamFx {
+  kind: 'beam' | 'arc' | 'bolt';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  glow: string;
+  width: number;
+  life: number;
+  maxLife: number;
+  seed: number;
+}
 
 export type ScreenId =
   | 'BOOT'
@@ -159,6 +185,38 @@ export const POWERUP_SPECS: Record<PowerUpType, PowerUpSpec> = {
     color: '#F7D97E',
     glow: '#FFFFFF',
     accent: '#7CB7FF',
+  },
+  pierce: {
+    id: 'pierce',
+    badge: 'PIERCE',
+    bit: 16,
+    color: '#FFD152',
+    glow: '#FFF7C2',
+    accent: '#8C5B00',
+  },
+  convert: {
+    id: 'convert',
+    badge: 'CONVERT',
+    bit: 32,
+    color: '#F08C4B',
+    glow: '#FFE3BF',
+    accent: '#6E3210',
+  },
+  zap: {
+    id: 'zap',
+    badge: 'COLOR ZAP',
+    bit: 64,
+    color: '#59E8BA',
+    glow: '#E4FFF5',
+    accent: '#0B5B4A',
+  },
+  strike: {
+    id: 'strike',
+    badge: 'BOLT 5',
+    bit: 128,
+    color: '#FFAE52',
+    glow: '#FFF0BA',
+    accent: '#6B2A0C',
   },
 };
 

@@ -413,6 +413,36 @@ export class SoundEngine {
     });
   }
 
+  playPierce(): void {
+    // Searing golden sunbeam sweep + resonant bell tail.
+    this.playTone(1174.66, 392.0, 0.34, 0.24, 'sawtooth');
+    this.playTone(587.33, 1760.0, 0.28, 0.16, 'sine', 0.02);
+    this.playNoise(0.24, 2800, 2.2, 0.12);
+  }
+
+  playConvert(): void {
+    // Warm shimmering alchemy chord bloom.
+    const chord = [392.0, 493.88, 587.33, 783.99];
+    chord.forEach((f, i) => {
+      this.playTone(f, f * 1.02, 0.3, 0.14, 'triangle', i * 0.04);
+    });
+  }
+
+  playZap(): void {
+    // Crackling jade-gold chain-lightning burst.
+    this.playNoise(0.22, 3400, 1.3, 0.2);
+    this.playTone(880, 220, 0.2, 0.22, 'square');
+    this.playTone(1318.5, 659.25, 0.18, 0.12, 'triangle', 0.04);
+  }
+
+  playStrike(): void {
+    // Heavy descending sky-bolt thunder thumps (5 staggered echoes).
+    for (let i = 0; i < 5; i++) {
+      this.playTone(210 - i * 14, 58, 0.2, 0.2, 'triangle', i * 0.055);
+      this.playNoise(0.11, 1400 - i * 120, 1.0, 0.11, i * 0.055);
+    }
+  }
+
   playTickWarn(urgent = false): void {
     this.playTone(urgent ? 780 : 620, urgent ? 700 : 560, 0.032, urgent ? 0.14 : 0.1, 'triangle');
   }

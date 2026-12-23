@@ -1,5 +1,13 @@
 import { SoundEngine } from './audio';
-import { buildBumperRuntime, closestPointOnSegment, computeAimPreview, reflectDirection } from './raycast';
+import {
+  buildBumperRuntime,
+  closestPointOnSegment,
+  computeAimPreview,
+  getConvertTargetIndices,
+  getStrikeTargetIndices,
+  getZapTargetIndices,
+  reflectDirection,
+} from './raycast';
 import type { RenderState } from './renderer';
 import { SplinePath } from './spline';
 import { ENDLESS_ARENAS, getEndlessWaveConfig, getStageById } from './stages';
@@ -29,6 +37,7 @@ import {
   POWERUP_SPECS,
   Particle,
   PauseFlags,
+  PowerBeamFx,
   PowerUpBadge,
   PowerUpType,
   Projectile,
@@ -38,6 +47,7 @@ import {
   SHOT_HIT_RADIUS,
   SHOT_SPEED,
   SHOT_SUBSTEPS,
+  STRIKE_COUNT,
   StageResultStats,
   TOUCH_EPS,
   TRACK_PU_LIFETIME,
@@ -61,7 +71,16 @@ export interface EngineCallbacks {
   getEndlessBestScore(): number;
 }
 
-const ALL_POWERUPS: readonly PowerUpType[] = ['blast', 'freeze', 'rewind', 'prism'];
+const ALL_POWERUPS: readonly PowerUpType[] = [
+  'blast',
+  'freeze',
+  'rewind',
+  'prism',
+  'pierce',
+  'convert',
+  'zap',
+  'strike',
+];
 // Guarantees a gratifying match-3 on shot 1 and shot 2 during Stage 1 onboarding.
 const STAGE1_OPENING_COLORS: readonly OrbColor[] = [0, 0, 1, 1, 2, 2];
 
@@ -124,6 +143,7 @@ export class GameEngine {
   private particles: Particle[] = [];
   private popups: FloatingPopup[] = [];
   private wisps: ChargeWisp[] = [];
+  private fxList: PowerBeamFx[] = [];
 
   private score = 0;
   private chainLevel = 0;
@@ -138,6 +158,7 @@ export class GameEngine {
   private rewindSpeedPerSec = 0;
   private powerUpSpawnTimer = 8;
   private scriptedStage1BlastDone = false;
+  private stageDebutSpawned = false;
 
   private hitstopTimer = 0;
   private shakeTimer = 0;
@@ -268,6 +289,7 @@ export class GameEngine {
     this.runBanks = 0;
     this.runMaxChain = 0;
     this.scriptedStage1BlastDone = false;
+    this.stageDebutSpawned = false;
 
     this.resetWaveCommon();
 
@@ -355,7 +377,8 @@ export class GameEngine {
     this.introDone = false;
     this.freezeTimer = 0;
     this.rewindTimer = 0;
-    this.powerUpSpawnTimer = this.mode === 'campaign' && this.stageId === 1 ? 5.5 : 12.0;
+    const isDebutStage = this.mode === 'campaign' && (this.stageId === 1 || this.stageId === 9 || this.stageId === 11 || this.stageId === 17 || this.stageId === 19);
+    this.powerUpSpawnTimer = isDebutStage ? 5.5 : 10.5;
     this.fireCooldown = 0;
     this.barrelGuardTimer = 0;
     this.recoilOffset = 0;
@@ -385,6 +408,7 @@ export class GameEngine {
     for (let i = 0; i < this.particles.length; i++) this.particles[i].active = false;
     for (let i = 0; i < this.popups.length; i++) this.popups[i].active = false;
     for (let i = 0; i < this.wisps.length; i++) this.wisps[i].active = false;
+    this.fxList = [];
   }
 
   isPaused(): boolean {
@@ -487,7 +511,7 @@ export class GameEngine {
     const canShoot = headS >= 0.12 * this.spline.length || this.introDone;
     if (!canShoot) return false;
 
-    // Instant-cast non-projectile armed power-ups (Stasis Pulse & Tide Rewind).
+    // Instant-cast non-projectile armed power-ups (Stasis Pulse, Tide Rewind, Canopy Strike, Sunbeam Piercer).
     if (this.armedSocket !== null) {
       const pu = this.sockets[this.armedSocket];
       if (pu === 'freeze') {
@@ -506,6 +530,22 @@ export class GameEngine {
         this.emitHud();
         return true;
       }
+      if (pu === 'strike') {
+        this.sockets[this.armedSocket] = null;
+        this.armedSocket = null;
+        this.activateCanopyStrike();
+        this.deliverDeferredChargeReward();
+        this.emitHud();
+        return true;
+      }
+      if (pu === 'pierce') {
+        this.sockets[this.armedSocket] = null;
+        this.armedSocket = null;
+        this.activateSunbeamPierce();
+        this.deliverDeferredChargeReward();
+        this.emitHud();
+        return true;
+      }
     }
 
     if (this.fireCooldown > 0 || this.projectiles.length >= 2 || !this.shotSlot) return false;
@@ -516,8 +556,8 @@ export class GameEngine {
 
     if (this.armedSocket !== null) {
       const pu = this.sockets[this.armedSocket];
-      if (pu === 'blast') {
-        powerUp = 'blast';
+      if (pu === 'blast' || pu === 'convert' || pu === 'zap') {
+        powerUp = pu;
         this.sockets[this.armedSocket] = null;
         this.armedSocket = null;
       } else if (pu === 'prism') {
@@ -548,8 +588,9 @@ export class GameEngine {
     this.fireCooldown = 0.14;
     this.audio.playFire();
 
-    // Advance ammo queue only when firing a real barrel orb (not a socket-armed Blast/Prism).
-    if (powerUp !== 'blast' && !(isPrism && !this.shotSlot.isPrism)) {
+    // Advance ammo queue only when firing a real barrel orb (not a socket-armed Blast/Convert/Zap/Prism).
+    const isSocketShot = powerUp === 'blast' || powerUp === 'convert' || powerUp === 'zap' || (isPrism && !this.shotSlot.isPrism);
+    if (!isSocketShot) {
       this.shotSlot = this.reserveSlot ?? { color: this.pickPlayableColor(), isPrism: false, shimmerTimer: 0 };
       this.reserveSlot = { color: this.pickPlayableColor(), isPrism: false, shimmerTimer: 0 };
     }
@@ -625,6 +666,12 @@ export class GameEngine {
     this.updateParticles(dt);
     this.updatePopups(dt);
     this.updateWisps(dt);
+    for (let i = this.fxList.length - 1; i >= 0; i--) {
+      this.fxList[i].life += dt;
+      if (this.fxList[i].life >= this.fxList[i].maxLife) {
+        this.fxList.splice(i, 1);
+      }
+    }
 
     // Handle Endless wave breather transition.
     if (this.endingState === 'breather') {
@@ -1177,6 +1224,18 @@ export class GameEngine {
       return;
     }
 
+    // Color Shift converts ±3 neighboring orbs into the shot's color and triggers an immediate match check!
+    if (p.powerUp === 'convert') {
+      this.triggerColorShift(hitIdx, p.color, bankMult);
+      return;
+    }
+
+    // Color Zap arcs jade-gold lightning to up to 8 orbs matching the hit orb's color anywhere on track!
+    if (p.powerUp === 'zap') {
+      this.triggerColorZap(hitIdx, hitOrb.color, bankMult);
+      return;
+    }
+
     // Direct hit against Obsidian Shell orb shatters its armor and consumes the shot!
     if (hitOrb.armor > 0) {
       hitOrb.armor = 0;
@@ -1474,6 +1533,243 @@ export class GameEngine {
     this.rerollExtinctTurretAmmo();
   }
 
+  private pushFx(fx: Omit<PowerBeamFx, 'life'>): void {
+    if (this.fxList.length >= 24) this.fxList.shift();
+    this.fxList.push({ ...fx, life: 0 });
+  }
+
+  private activateSunbeamPierce(): void {
+    const pv = computeAimPreview(
+      this.turretPos.x,
+      this.turretPos.y,
+      this.aimAngle,
+      this.spline,
+      this.orbs,
+      this.bumpers,
+      0,
+      'pierce',
+      false,
+    );
+    const bankMult = this.getBankMult(pv.hitBumperCount);
+    for (let i = 0; i < pv.segments.length; i++) {
+      const seg = pv.segments[i];
+      this.pushFx({
+        kind: 'beam',
+        x1: seg.x1,
+        y1: seg.y1,
+        x2: seg.x2,
+        y2: seg.y2,
+        color: '#FFD152',
+        glow: '#FFFCE0',
+        width: 18,
+        maxLife: 0.44,
+        seed: i + this.time,
+      });
+    }
+    for (const node of pv.bounceNodes) {
+      const b = this.bumpers.find((x) => x.id === node.bumperId);
+      if (b) {
+        b.springTimer = 0.14;
+        b.flashTimer = 0.28;
+      }
+      this.spawnRing(node.x, node.y, 28, '#FFF0A8', 0.34);
+    }
+
+    const sorted = [...pv.blastIndices].sort((a, b) => b - a);
+    const collectedPowerUps: { type: PowerUpType; x: number; y: number }[] = [];
+    let destroyed = 0;
+    for (const idx of sorted) {
+      const o = this.orbs[idx];
+      if (!o) continue;
+      const pt = this.spline.getPointAt(Math.max(0, o.s));
+      this.lastClearedS = Math.max(this.lastClearedS, o.s);
+      this.spawnBurst(pt.x, pt.y, o.armor > 0 ? '#848E99' : ORB_COLORS[o.color].fill, 5, 'shard');
+      if (destroyed < 6) this.spawnChargeWisp(pt.x, pt.y, '#FFE48E');
+      if (o.powerUp) collectedPowerUps.push({ type: o.powerUp, x: pt.x, y: pt.y });
+      this.orbs.splice(idx, 1);
+      destroyed++;
+    }
+
+    const pts = Math.round(destroyed * 110 * bankMult);
+    this.score += pts;
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.06);
+    this.triggerShake(7.0, 0.22);
+    this.recoilOffset = 10;
+    this.audio.playPierce();
+    this.haptic(30);
+    this.spawnPopup(
+      this.turretPos.x,
+      this.turretPos.y - 68,
+      pts > 0 ? `+${pts}` : 'PIERCE!',
+      bankMult > 1 ? `SUNBEAM ×${bankMult}` : 'SUNBEAM PIERCE',
+      '#FFE99E',
+      1.2,
+    );
+    if (bankMult > 1 && destroyed > 0) {
+      this.runBanks++;
+      this.cb.onBankMatch();
+    }
+    this.addCharge(Math.min(30, destroyed * 4) * bankMult);
+    for (const pu of collectedPowerUps) this.collectPowerUp(pu.type, pu.x, pu.y);
+    this.rerollExtinctTurretAmmo();
+  }
+
+  private triggerColorShift(hitIdx: number, targetColor: OrbColor, bankMult: number): void {
+    const indices = getConvertTargetIndices(this.orbs, hitIdx);
+    const spec = ORB_COLORS[targetColor];
+    let armorCracked = 0;
+    for (const idx of indices) {
+      const o = this.orbs[idx];
+      if (!o) continue;
+      if (o.armor > 0) {
+        o.armor = 0;
+        armorCracked++;
+      }
+      o.color = targetColor;
+      o.shimmerTimer = 0.5;
+      const pt = this.spline.getPointAt(Math.max(0, o.s));
+      this.spawnRing(pt.x, pt.y, 26, spec.light, 0.34);
+      this.spawnBurst(pt.x, pt.y, spec.fill, 4, 'petal');
+    }
+    const bonusPts = Math.round(armorCracked * 100 * bankMult);
+    this.score += bonusPts;
+    this.audio.playConvert();
+    this.triggerShake(4.8, 0.16);
+    this.haptic(22);
+
+    const hitOrb = this.orbs[hitIdx];
+    if (hitOrb) {
+      const hp = this.spline.getPointAt(Math.max(0, hitOrb.s));
+      this.spawnPopup(hp.x, hp.y - 26, 'CONVERT!', `${indices.length} ORBS`, spec.light, 1.05);
+      this.activeBankMult = bankMult;
+      this.chainLevel = 1;
+      const matched = this.resolveMatchAt(hitIdx, bankMult, false);
+      if (!matched) {
+        this.chainLevel = 0;
+      }
+    }
+    this.rerollExtinctTurretAmmo();
+  }
+
+  private triggerColorZap(hitIdx: number, targetColor: OrbColor, bankMult: number): void {
+    const indices = getZapTargetIndices(this.orbs, targetColor);
+    const originOrb = this.orbs[hitIdx];
+    const originPt = originOrb ? this.spline.getPointAt(Math.max(0, originOrb.s)) : this.turretPos;
+    const spec = ORB_COLORS[targetColor];
+
+    const ptsList: { x: number; y: number }[] = [];
+    for (const idx of indices) {
+      const o = this.orbs[idx];
+      if (o) ptsList.push(this.spline.getPointAt(Math.max(0, o.s)));
+    }
+    for (let i = 0; i < ptsList.length; i++) {
+      const from = i === 0 ? originPt : ptsList[i - 1];
+      this.pushFx({
+        kind: 'arc',
+        x1: from.x,
+        y1: from.y,
+        x2: ptsList[i].x,
+        y2: ptsList[i].y,
+        color: '#59E8BA',
+        glow: '#F2FFF9',
+        width: 8,
+        maxLife: 0.48,
+        seed: i + this.time * 3,
+      });
+    }
+
+    const sorted = [...indices].sort((a, b) => b - a);
+    const collectedPowerUps: { type: PowerUpType; x: number; y: number }[] = [];
+    let destroyed = 0;
+    for (const idx of sorted) {
+      const o = this.orbs[idx];
+      if (!o) continue;
+      const pt = this.spline.getPointAt(Math.max(0, o.s));
+      this.lastClearedS = Math.max(this.lastClearedS, o.s);
+      this.spawnBurst(pt.x, pt.y, o.armor > 0 ? '#848E99' : spec.fill, 6, 'shard');
+      if (destroyed < 5) this.spawnChargeWisp(pt.x, pt.y, '#74F5CB');
+      if (o.powerUp) collectedPowerUps.push({ type: o.powerUp, x: pt.x, y: pt.y });
+      this.orbs.splice(idx, 1);
+      destroyed++;
+    }
+
+    const pts = Math.round(destroyed * 115 * bankMult);
+    this.score += pts;
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.065);
+    this.triggerShake(7.5, 0.24);
+    this.audio.playZap();
+    this.haptic(32);
+    this.spawnPopup(
+      originPt.x,
+      originPt.y - 16,
+      pts > 0 ? `+${pts}` : 'ZAP!',
+      bankMult > 1 ? `COLOR ZAP ×${bankMult}` : `${destroyed} ${spec.name.toUpperCase()}`,
+      '#94FFE0',
+      1.2,
+    );
+    if (bankMult > 1 && destroyed > 0) {
+      this.runBanks++;
+      this.cb.onBankMatch();
+    }
+    this.addCharge(Math.min(30, destroyed * 4) * bankMult);
+    for (const pu of collectedPowerUps) this.collectPowerUp(pu.type, pu.x, pu.y);
+    this.rerollExtinctTurretAmmo();
+  }
+
+  private activateCanopyStrike(): void {
+    const indices = getStrikeTargetIndices(this.orbs, STRIKE_COUNT);
+    const sorted = [...indices].sort((a, b) => b - a);
+    const collectedPowerUps: { type: PowerUpType; x: number; y: number }[] = [];
+    let destroyed = 0;
+
+    for (let k = 0; k < sorted.length; k++) {
+      const idx = sorted[k];
+      const o = this.orbs[idx];
+      if (!o) continue;
+      const pt = this.spline.getPointAt(Math.max(0, o.s));
+      this.pushFx({
+        kind: 'bolt',
+        x1: pt.x,
+        y1: -20,
+        x2: pt.x,
+        y2: pt.y,
+        color: '#FFAE52',
+        glow: '#FFF7D6',
+        width: 14,
+        maxLife: 0.52 + k * 0.04,
+        seed: k + this.time,
+      });
+      this.lastClearedS = Math.max(this.lastClearedS, o.s);
+      this.spawnRing(pt.x, pt.y, 34, '#FFD68A', 0.36);
+      this.spawnBurst(pt.x, pt.y, o.armor > 0 ? '#848E99' : ORB_COLORS[o.color].fill, 6, 'shard');
+      this.spawnChargeWisp(pt.x, pt.y, '#FFD68A');
+      if (o.powerUp) collectedPowerUps.push({ type: o.powerUp, x: pt.x, y: pt.y });
+      this.orbs.splice(idx, 1);
+      destroyed++;
+    }
+
+    const pts = destroyed * 120;
+    this.score += pts;
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.06);
+    this.triggerShake(8.0, 0.28);
+    this.audio.playStrike();
+    this.haptic(35);
+    this.spawnPopup(this.turretPos.x, this.turretPos.y - 68, pts > 0 ? `+${pts}` : 'STRIKE!', `BOLT ${destroyed}`, '#FFD68A', 1.2);
+    this.addCharge(Math.min(25, destroyed * 5));
+    for (const pu of collectedPowerUps) this.collectPowerUp(pu.type, pu.x, pu.y);
+    this.rerollExtinctTurretAmmo();
+  }
+
+  private getUnlockedPowerUps(): readonly PowerUpType[] {
+    if (this.mode === 'endless') return ALL_POWERUPS;
+    const pool: PowerUpType[] = ['blast', 'rewind', 'freeze', 'prism'];
+    if (this.stageId >= 9) pool.push('pierce');
+    if (this.stageId >= 11) pool.push('convert');
+    if (this.stageId >= 17) pool.push('zap');
+    if (this.stageId >= 19) pool.push('strike');
+    return pool;
+  }
+
   private collectPowerUp(type: PowerUpType, x: number, y: number): void {
     this.showMicroBadgeIfNew(type);
 
@@ -1488,13 +1784,23 @@ export class GameEngine {
       return;
     }
 
-    // Overflow rule (GDD 3.2): both sockets full -> trigger immediately at that orb!
+    // Overflow rule (GDD 3.2): both sockets full -> trigger immediately!
     if (type === 'freeze') {
       this.activateFreeze(this.freezeTimer > 0 ? FREEZE_EXTEND : FREEZE_DURATION);
     } else if (type === 'rewind') {
       this.activateRewind();
     } else if (type === 'blast') {
       this.triggerSolarBlast(x, y, 1.0);
+    } else if (type === 'pierce') {
+      this.activateSunbeamPierce();
+    } else if (type === 'strike') {
+      this.activateCanopyStrike();
+    } else if (type === 'zap') {
+      const idx = Math.max(0, this.orbs.length - 1);
+      if (this.orbs[idx]) this.triggerColorZap(idx, this.orbs[idx].color, 1.0);
+    } else if (type === 'convert') {
+      const idx = Math.floor(this.orbs.length * 0.5);
+      if (this.orbs[idx] && this.shotSlot) this.triggerColorShift(idx, this.shotSlot.color, 1.0);
     } else {
       // Prism overflow: swap directly into barrel!
       if (this.shotSlot) this.reserveSlot = this.shotSlot;
@@ -1574,12 +1880,27 @@ export class GameEngine {
     if (this.mode === 'campaign' && this.stageId === 1 && !this.scriptedStage1BlastDone) {
       type = 'blast';
       this.scriptedStage1BlastDone = true;
-    } else if (this.mode === 'campaign' && this.stageId === 2 && (this.cb.getSeenPowerUpsMask() & POWERUP_SPECS.rewind.bit) === 0) {
+    } else if (this.mode === 'campaign' && this.stageId === 2 && !this.stageDebutSpawned) {
       type = 'rewind';
-    } else if (this.mode === 'campaign' && this.stageId === 3 && (this.cb.getSeenPowerUpsMask() & POWERUP_SPECS.freeze.bit) === 0) {
+      this.stageDebutSpawned = true;
+    } else if (this.mode === 'campaign' && this.stageId === 3 && !this.stageDebutSpawned) {
       type = 'freeze';
+      this.stageDebutSpawned = true;
+    } else if (this.mode === 'campaign' && this.stageId === 9 && !this.stageDebutSpawned) {
+      type = 'pierce';
+      this.stageDebutSpawned = true;
+    } else if (this.mode === 'campaign' && this.stageId === 11 && !this.stageDebutSpawned) {
+      type = 'convert';
+      this.stageDebutSpawned = true;
+    } else if (this.mode === 'campaign' && this.stageId === 17 && !this.stageDebutSpawned) {
+      type = 'zap';
+      this.stageDebutSpawned = true;
+    } else if (this.mode === 'campaign' && this.stageId === 19 && !this.stageDebutSpawned) {
+      type = 'strike';
+      this.stageDebutSpawned = true;
     } else {
-      type = ALL_POWERUPS[Math.floor(Math.random() * ALL_POWERUPS.length)];
+      const pool = this.getUnlockedPowerUps();
+      type = pool[Math.floor(Math.random() * pool.length)];
     }
 
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
@@ -1745,6 +2066,7 @@ export class GameEngine {
       particles: this.particles,
       popups: this.popups,
       wisps: this.wisps,
+      fxList: this.fxList,
       freezeTimer: this.freezeTimer,
       rewindTimer: this.rewindTimer,
       dangerRatio: headS / Math.max(1, this.spline.length),
