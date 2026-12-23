@@ -8,6 +8,7 @@ import {
   BumperRuntime,
   CHARGE_MAX,
   ChainOrb,
+  ChargeWisp,
   FloatingPopup,
   HitPreview,
   ORB_COLORS,
@@ -46,6 +47,7 @@ export interface RenderState {
   preview: HitPreview | null;
   particles: readonly Particle[];
   popups: readonly FloatingPopup[];
+  wisps: readonly ChargeWisp[];
   freezeTimer: number;
   rewindTimer: number;
   dangerRatio: number;
@@ -60,6 +62,7 @@ export interface RenderState {
   vortexBreachProgress: number; // 0..1 during loss animation
   inMenuBackground: boolean;
   barrelGuardTimer: number;
+  lotusPulseTimer: number;
 }
 
 export interface ViewportTransform {
@@ -634,7 +637,7 @@ export class GameRenderer {
 
     // Rotating concentric Vortex Sink at s = L.
     const sinkPt = st.spline.getPointAt(st.spline.length);
-    this.drawVortexSink(ctx, sinkPt.x, sinkPt.y, st.biome, st.dangerRatio, st.time);
+    this.drawVortexSink(ctx, sinkPt.x, sinkPt.y, st.biome, st.dangerRatio, st.time, st.vortexBreachProgress > 0);
 
     // Magnetic rollback golden tether arcs behind seam orbs.
     this.drawMagneticTethers(ctx, st.spline, st.orbs, st.time);
@@ -666,6 +669,9 @@ export class GameRenderer {
     if (!st.inMenuBackground) {
       this.drawTurretAndSockets(ctx, st);
     }
+
+    // Curved energy wisps flying from popped gems into Sun-Lotus Charge Ring.
+    this.drawChargeWisps(ctx, st.wisps);
 
     // Pooled VFX particles.
     this.drawParticles(ctx, st.particles);
@@ -991,20 +997,21 @@ export class GameRenderer {
     biome: BiomeId,
     dangerRatio: number,
     time: number,
+    breaching = false,
   ): void {
     const pal = BIOME_PALETTES[biome];
-    const isCritical = dangerRatio >= 0.9;
-    const isWarn = dangerRatio >= 0.75;
-    const pulse = 0.5 + 0.5 * Math.sin(time * (isCritical ? 9.5 : isWarn ? 5.2 : 2.1));
+    const isCritical = breaching || dangerRatio >= 0.9;
+    const isWarn = isCritical || dangerRatio >= 0.75;
+    const pulse = 0.5 + 0.5 * Math.sin(time * (breaching ? 12 : isCritical ? 9.5 : isWarn ? 5.2 : 2.1));
 
     ctx.save();
     ctx.translate(x, y);
 
     // Outer ambient glow.
-    const glowR = 52 + pulse * (isCritical ? 14 : 6);
+    const glowR = (breaching ? 68 : 52) + pulse * (isCritical ? 14 : 6);
     const glow = ctx.createRadialGradient(0, 0, 12, 0, 0, glowR);
     if (isCritical) {
-      glow.addColorStop(0, 'rgba(235, 72, 62, 0.78)');
+      glow.addColorStop(0, breaching ? 'rgba(255, 86, 68, 0.88)' : 'rgba(235, 72, 62, 0.78)');
       glow.addColorStop(1, 'rgba(235, 72, 62, 0)');
     } else if (isWarn) {
       glow.addColorStop(0, 'rgba(244, 162, 38, 0.6)');
@@ -1018,6 +1025,27 @@ export class GameRenderer {
     ctx.arc(0, 0, glowR, 0, Math.PI * 2);
     ctx.fill();
 
+    // Subtle suction energy arcs curving into the hole during danger/breach.
+    if (isWarn) {
+      const count = breaching ? 6 : 4;
+      const spin = time * (breaching ? 3.8 : isCritical ? 2.4 : 1.3);
+      ctx.save();
+      ctx.lineWidth = breaching ? 2.4 : 1.8;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < count; i++) {
+        const phase = (time * (breaching ? 1.8 : 0.9) + i / count) % 1;
+        const rStart = 58 - phase * 38;
+        const a0 = spin + (i * Math.PI * 2) / count + phase * 0.9;
+        ctx.strokeStyle = isCritical
+          ? `rgba(255, 136, 108, ${(1 - phase) * 0.65})`
+          : `rgba(244, 198, 96, ${(1 - phase) * 0.45})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, rStart, a0, a0 + 0.55);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Carved bronze outer ring.
     ctx.beginPath();
     ctx.arc(0, 0, 34, 0, Math.PI * 2);
@@ -1028,9 +1056,10 @@ export class GameRenderer {
     ctx.stroke();
 
     // Rotating concentric carved stone spiral notches.
+    const speedMult = breaching ? 3.4 : isCritical ? 2.1 : 1;
     for (let ring = 0; ring < 2; ring++) {
       ctx.save();
-      ctx.rotate(time * (ring === 0 ? 1.1 : -1.9) * (isCritical ? 2.1 : 1));
+      ctx.rotate(time * (ring === 0 ? 1.1 : -1.9) * speedMult);
       const rr = ring === 0 ? 27 : 18;
       ctx.strokeStyle = isCritical
         ? 'rgba(255, 118, 96, 0.75)'
@@ -1496,20 +1525,24 @@ export class GameRenderer {
     const tmpPt = this.tmpPt;
     const sinkPt = spline.getPointAt(spline.length, this.tmpTan);
 
+    const L = spline.length;
+    const lipStart = L - 38;
+
     // First pass: soft grounded drop shadows on recessed track.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
     for (let i = 0; i < orbs.length; i++) {
       const orb = orbs[i];
-      if (orb.visS < -18) continue;
-      spline.getPointAt(Math.max(0, orb.visS), tmpPt);
+      if (orb.visS < -18 || orb.visS > L + 8) continue;
+      const clampedS = Math.max(0, Math.min(L, orb.visS));
+      spline.getPointAt(clampedS, tmpPt);
       let x = tmpPt.x;
       let y = tmpPt.y;
       let sScale = 1;
-      if (st.vortexBreachProgress > 0) {
-        const pull = Math.min(1, st.vortexBreachProgress * 1.15);
-        x = x + (sinkPt.x - x) * pull * pull;
-        y = y + (sinkPt.y - y) * pull * pull;
-        sScale = Math.max(0.05, 1 - pull * 0.85);
+      if (st.vortexBreachProgress > 0 && orb.visS > lipStart) {
+        const u = Math.min(1, (orb.visS - lipStart) / 38);
+        x = x + (sinkPt.x - x) * (u * u);
+        y = y + (sinkPt.y - y) * (u * u);
+        sScale = Math.max(0.06, 1 - u * 0.88);
       }
       ctx.beginPath();
       ctx.arc(x + 2, y + 5, (ORB_RADIUS - 1) * sScale, 0, Math.PI * 2);
@@ -1519,20 +1552,22 @@ export class GameRenderer {
     // Second pass: crisp faceted gem orbs, roll rotation, armor collar, power-up countdown pie!
     for (let i = 0; i < orbs.length; i++) {
       const orb = orbs[i];
-      if (orb.visS < -18) continue;
-      spline.getPointAt(Math.max(0, orb.visS), tmpPt);
+      if (orb.visS < -18 || orb.visS > L + 8) continue;
+      const clampedS = Math.max(0, Math.min(L, orb.visS));
+      spline.getPointAt(clampedS, tmpPt);
       let x = tmpPt.x;
       let y = tmpPt.y;
       let sScale = 1;
-      if (st.vortexBreachProgress > 0) {
-        const pull = Math.min(1, st.vortexBreachProgress * 1.15);
-        const swirl = pull * 3.8 + i * 0.14;
+      let extraRot = 0;
+      if (st.vortexBreachProgress > 0 && orb.visS > lipStart) {
+        const u = Math.min(1, (orb.visS - lipStart) / 38);
         const dist0 = Math.hypot(x - sinkPt.x, y - sinkPt.y);
-        const r = dist0 * (1 - pull * 0.96);
+        const r = dist0 * (1 - u * 0.94);
         const a0 = Math.atan2(y - sinkPt.y, x - sinkPt.x);
-        x = sinkPt.x + Math.cos(a0 + swirl * 0.45) * r;
-        y = sinkPt.y + Math.sin(a0 + swirl * 0.45) * r;
-        sScale = Math.max(0.05, 1 - pull * 0.9);
+        extraRot = u * 2.4;
+        x = sinkPt.x + Math.cos(a0 + u * 1.45) * r;
+        y = sinkPt.y + Math.sin(a0 + u * 1.45) * r;
+        sScale = Math.max(0.06, 1 - u * 0.9);
       }
 
       const highlightMatch = hasMatches && this.matchSet.has(i);
@@ -1555,7 +1590,7 @@ export class GameRenderer {
       // Gentle rolling glyph angle proportional to distance rolled.
       const sprite = sprites[orb.color];
       ctx.save();
-      ctx.rotate(orb.visS * 0.018 + orb.rollSeed);
+      ctx.rotate(orb.visS * 0.018 + orb.rollSeed + extraRot);
       ctx.drawImage(sprite, -half, -half, drawSize, drawSize);
       ctx.restore();
 
@@ -1860,7 +1895,10 @@ export class GameRenderer {
     // 12 carved bronze lotus petal notches surrounding Charge Ring.
     const chargeFrac = Math.max(0, Math.min(1, charge / CHARGE_MAX));
     const isFull = charge >= CHARGE_MAX || chargeFlashTimer > 0;
-    const petalPulse = isFull ? 0.65 + 0.35 * Math.sin(time * 12) : 0;
+    const isHigh = chargeFrac >= 0.75;
+    const wispHit = st.lotusPulseTimer > 0 ? st.lotusPulseTimer / 0.22 : 0;
+    const petalBloom = (isFull ? 3.2 + 1.8 * Math.sin(time * 6.0) : isHigh ? 1.0 + 1.0 * Math.sin(time * 4.2) : 0) + wispHit * 3.0;
+    const petalPulse = isFull ? 0.65 + 0.35 * Math.sin(time * 6.2) : isHigh ? 0.35 + 0.25 * Math.sin(time * 4.2) : 0;
 
     for (let i = 0; i < 12; i++) {
       const a = (i * Math.PI) / 6 - Math.PI * 0.5;
@@ -1869,10 +1907,16 @@ export class GameRenderer {
       ctx.rotate(a);
       ctx.beginPath();
       ctx.moveTo(42, -4);
-      ctx.quadraticCurveTo(51, 0, 56, 0);
-      ctx.quadraticCurveTo(51, 0, 42, 4);
+      ctx.quadraticCurveTo(51 + petalBloom * 0.5, 0, 56 + (lit ? petalBloom : 0), 0);
+      ctx.quadraticCurveTo(51 + petalBloom * 0.5, 0, 42, 4);
       ctx.closePath();
-      ctx.fillStyle = lit ? (isFull ? `rgba(255, 232, 148, ${0.7 + petalPulse * 0.3})` : '#D9AE5B') : '#38463E';
+      ctx.fillStyle = lit
+        ? isFull
+          ? `rgba(255, 232, 148, ${0.72 + petalPulse * 0.28})`
+          : wispHit > 0.05
+            ? '#FFE9A8'
+            : '#D9AE5B'
+        : '#38463E';
       ctx.fill();
       ctx.restore();
     }
@@ -1887,8 +1931,8 @@ export class GameRenderer {
     if (chargeFrac > 0.005) {
       ctx.beginPath();
       ctx.arc(0, 0, 48, -Math.PI * 0.5, -Math.PI * 0.5 + chargeFrac * Math.PI * 2);
-      ctx.strokeStyle = isFull ? '#FFF0A8' : '#E8BA61';
-      ctx.lineWidth = 6.2;
+      ctx.strokeStyle = isFull || wispHit > 0.2 ? '#FFF0A8' : '#E8BA61';
+      ctx.lineWidth = 6.2 + wispHit * 2.2;
       ctx.lineCap = 'round';
       ctx.stroke();
     }
@@ -2085,29 +2129,97 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  private drawChargeWisps(ctx: CanvasRenderingContext2D, wisps: readonly ChargeWisp[]): void {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < wisps.length; i++) {
+      const w = wisps[i];
+      if (!w.active) continue;
+      const t = Math.max(0, Math.min(1, w.life / w.maxLife));
+      const fade = t < 0.15 ? t / 0.15 : t > 0.85 ? (1 - t) / 0.15 : 1;
+      ctx.globalAlpha = Math.max(0, fade * 0.9);
+      ctx.strokeStyle = w.color;
+      ctx.lineWidth = w.size * 1.1;
+      ctx.beginPath();
+      ctx.moveTo(w.prevX, w.prevY);
+      ctx.lineTo(w.x, w.y);
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFF9DF';
+      ctx.beginPath();
+      ctx.arc(w.x, w.y, w.size * 0.72, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   private drawAtmosphericOverlay(
     ctx: CanvasRenderingContext2D,
     biome: BiomeId,
     time: number,
     frozen: boolean,
   ): void {
-    if (biome === 'amber') {
-      // Soft translucent waterfall mist drift at corners.
+    ctx.save();
+    if (biome === 'emerald') {
+      // Slow sunlit drifting pollen & tiny canopy leaf specks.
+      for (let i = 0; i < 6; i++) {
+        const px = ((i * 139 + time * (14 + (i % 3) * 4)) % (ARENA_W + 60)) - 30;
+        const py = ((i * 173 + time * (22 + (i % 2) * 8) + Math.sin(time * 0.9 + i) * 26) % (ARENA_H + 60)) - 30;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(time * (0.45 + (i % 3) * 0.12) + i);
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = i % 2 === 0 ? '#97E59D' : '#F4DC8B';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, i % 2 === 0 ? 5.2 : 2.6, i % 2 === 0 ? 2.4 : 2.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (biome === 'amber') {
+      // Soft translucent waterfall mist drift at corners matching corner cascades.
       const mist = 0.08 + 0.03 * Math.sin(time * 0.9);
-      const grad = ctx.createRadialGradient(90, 90, 10, 90, 90, 180);
-      grad.addColorStop(0, `rgba(216, 232, 226, ${mist})`);
-      grad.addColorStop(1, 'rgba(216, 232, 226, 0)');
-      ctx.fillStyle = grad;
+      const gradTL = ctx.createRadialGradient(85, 85, 10, 85, 85, 185);
+      gradTL.addColorStop(0, `rgba(216, 236, 228, ${mist})`);
+      gradTL.addColorStop(1, 'rgba(216, 236, 228, 0)');
+      ctx.fillStyle = gradTL;
       ctx.fillRect(0, 0, 270, 270);
+
+      const mistBR = 0.065 + 0.025 * Math.sin(time * 0.75 + 1.8);
+      const gradBR = ctx.createRadialGradient(ARENA_W - 80, ARENA_H - 80, 10, ARENA_W - 80, ARENA_H - 80, 175);
+      gradBR.addColorStop(0, `rgba(244, 220, 178, ${mistBR})`);
+      gradBR.addColorStop(1, 'rgba(244, 220, 178, 0)');
+      ctx.fillStyle = gradBR;
+      ctx.fillRect(ARENA_W - 260, ARENA_H - 260, 260, 260);
+    } else if (biome === 'moonlit') {
+      // Soft breathing warm amber fireflies near outer canopy (< 1 Hz calm glow).
+      for (let i = 0; i < 8; i++) {
+        const edgeX = i % 2 === 0 ? 48 + ((i * 29) % 120) : ARENA_W - 48 - ((i * 31) % 120);
+        const edgeY = 90 + ((i * 119) % (ARENA_H - 180));
+        const fx = edgeX + Math.sin(time * 0.65 + i * 1.4) * 20;
+        const fy = edgeY + Math.cos(time * 0.52 + i * 1.9) * 16;
+        const glow = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(time * 2.1 + i * 2.3));
+        ctx.globalAlpha = glow * 0.45;
+        ctx.fillStyle = '#F5C76B';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = glow * 0.9;
+        ctx.fillStyle = '#FFF3C4';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     if (frozen) {
       const fGrad = ctx.createRadialGradient(ARENA_W * 0.5, ARENA_H * 0.5, 220, ARENA_W * 0.5, ARENA_H * 0.5, 580);
       fGrad.addColorStop(0, 'rgba(92, 225, 230, 0)');
       fGrad.addColorStop(1, 'rgba(92, 225, 230, 0.22)');
+      ctx.globalAlpha = 1;
       ctx.fillStyle = fGrad;
       ctx.fillRect(0, 0, ARENA_W, ARENA_H);
     }
+    ctx.restore();
   }
 
   private drawPowerUpBadge(ctx: CanvasRenderingContext2D, turretPos: Vec2, badge: PowerUpBadge): void {

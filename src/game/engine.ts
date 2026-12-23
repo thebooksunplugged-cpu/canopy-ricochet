@@ -12,6 +12,7 @@ import {
   BumperRuntime,
   CHARGE_MAX,
   ChainOrb,
+  ChargeWisp,
   ENDLESS_BREATHER_TIME,
   FREEZE_DURATION,
   FREEZE_EXTEND,
@@ -22,6 +23,7 @@ import {
   MAX_BOUNCES,
   MAX_PARTICLES,
   MAX_POPUPS,
+  MAX_WISPS,
   ORB_COLORS,
   OrbColor,
   POWERUP_SPECS,
@@ -115,10 +117,13 @@ export class GameEngine {
 
   private charge = 0;
   private chargeFlashTimer = 0;
+  private lotusPulseTimer = 0;
 
+  private retractedOrbs: ChainOrb[] = [];
   private projectiles: Projectile[] = [];
   private particles: Particle[] = [];
   private popups: FloatingPopup[] = [];
+  private wisps: ChargeWisp[] = [];
 
   private score = 0;
   private chainLevel = 0;
@@ -152,6 +157,10 @@ export class GameEngine {
   private dangerTickTimer = 0;
   private endingState: 'none' | 'breach' | 'cleared' | 'breather' = 'none';
   private endingTimer = 0;
+  private breachSpeed = 0;
+  private breachAfterTimer = 0;
+  private breachSwallowCount = 0;
+  private breachProgressPctSnapshot = 0;
   private activeRun = false;
   private inMenuBackground = true;
 
@@ -173,6 +182,12 @@ export class GameEngine {
       this.popups.push({
         active: false, x: 0, y: 0, vy: -40, text: '', subText: '',
         color: '#fff', life: 0, maxLife: 1, scale: 1,
+      });
+    }
+    for (let i = 0; i < MAX_WISPS; i++) {
+      this.wisps.push({
+        active: false, startX: 0, startY: 0, ctrlX: 0, ctrlY: 0,
+        x: 0, y: 0, prevX: 0, prevY: 0, color: '#FFE48E', life: 0, maxLife: 0.48, size: 4,
       });
     }
 
@@ -322,7 +337,13 @@ export class GameEngine {
     this.activeRun = true;
     this.endingState = 'none';
     this.endingTimer = 0;
+    this.breachSpeed = 0;
+    this.breachAfterTimer = 0;
+    this.breachSwallowCount = 0;
+    this.breachProgressPctSnapshot = 0;
+    this.lotusPulseTimer = 0;
     this.orbs = [];
+    this.retractedOrbs = [];
     this.projectiles = [];
     this.remainingToSpawn = this.totalOrbs;
     this.spawnedCount = 0;
@@ -363,6 +384,7 @@ export class GameEngine {
   private clearVfx(): void {
     for (let i = 0; i < this.particles.length; i++) this.particles[i].active = false;
     for (let i = 0; i < this.popups.length; i++) this.popups[i].active = false;
+    for (let i = 0; i < this.wisps.length; i++) this.wisps[i].active = false;
   }
 
   isPaused(): boolean {
@@ -549,6 +571,13 @@ export class GameEngine {
     this.rewindTimer = REWIND_DURATION;
     this.rewindSpeedPerSec = REWIND_DIST / REWIND_DURATION;
     this.audio.playRewind();
+    this.spawnRing(this.turretPos.x, this.turretPos.y, 58, '#6BF2C2', 0.42);
+    if (this.orbs.length > 0) {
+      const head = this.orbs[this.orbs.length - 1];
+      const hp = this.spline.getPointAt(Math.max(0, head.visS));
+      this.spawnRing(hp.x, hp.y, 44, '#6BF2C2', 0.45);
+      this.spawnBurst(hp.x, hp.y, '#8CF3FA', 10, 'spark');
+    }
     this.spawnPopup(this.turretPos.x, this.turretPos.y - 68, 'REWIND!', '', '#6BF2C2', 1.0);
     this.haptic(20);
   }
@@ -568,6 +597,7 @@ export class GameEngine {
     if (this.barrelGuardTimer > 0) this.barrelGuardTimer = Math.max(0, this.barrelGuardTimer - dt);
     if (this.recoilOffset > 0) this.recoilOffset = Math.max(0, this.recoilOffset - dt * 52);
     if (this.chargeFlashTimer > 0) this.chargeFlashTimer = Math.max(0, this.chargeFlashTimer - dt);
+    if (this.lotusPulseTimer > 0) this.lotusPulseTimer = Math.max(0, this.lotusPulseTimer - dt);
     if (this.badge) {
       this.badge.timer -= dt;
       if (this.badge.timer <= 0) this.badge = null;
@@ -594,6 +624,7 @@ export class GameEngine {
 
     this.updateParticles(dt);
     this.updatePopups(dt);
+    this.updateWisps(dt);
 
     // Handle Endless wave breather transition.
     if (this.endingState === 'breather') {
@@ -605,10 +636,43 @@ export class GameEngine {
       return;
     }
 
-    // Handle Vortex Breach climax spiral-suck animation.
+    // Handle sequential track-following Vortex Breach swallow animation.
     if (this.endingState === 'breach') {
       this.endingTimer += dt;
-      if (this.endingTimer >= VORTEX_BREACH_ANIM) {
+      const L = this.spline.length;
+      if (this.orbs.length > 0) {
+        const tailS = this.orbs[0].s;
+        const accel = this.breachSpeed + dt * 2200;
+        const timeLeft = Math.max(0.28, 1.55 - this.endingTimer);
+        const catchup = (L - tailS + 64) / timeLeft;
+        this.breachSpeed = Math.min(3600, Math.max(accel, catchup));
+        const step = this.breachSpeed * dt;
+        for (let i = 0; i < this.orbs.length; i++) {
+          const o = this.orbs[i];
+          o.s += step;
+          o.easeTimer = 0;
+          o.visS = o.s;
+          o.magnetic = false;
+        }
+        const sinkPt = this.spline.getPointAt(L);
+        while (this.orbs.length > 0 && this.orbs[this.orbs.length - 1].s >= L + 4) {
+          const swallowed = this.orbs.pop()!;
+          this.breachSwallowCount++;
+          if (this.breachSwallowCount % 2 === 1 || this.orbs.length === 0) {
+            this.spawnBurst(sinkPt.x, sinkPt.y, ORB_COLORS[swallowed.color].fill, 3, 'dot');
+          }
+          if (this.breachSwallowCount % 5 === 1) {
+            this.spawnRing(sinkPt.x, sinkPt.y, 26, '#FF6A5C', 0.28);
+          }
+        }
+      } else {
+        this.breachAfterTimer += dt;
+      }
+
+      if (
+        (this.orbs.length === 0 && this.breachAfterTimer >= 0.28) ||
+        this.endingTimer >= VORTEX_BREACH_ANIM
+      ) {
         this.endingState = 'none';
         this.activeRun = false;
         this.audio.setGameplayActive(false);
@@ -717,17 +781,30 @@ export class GameEngine {
     const n = this.orbs.length;
     if (n === 0) return;
 
-    // 1. Tide Rewind smoothly pushes the entire chain backward over 0.8s (clamped >= 0).
+    // 1. Tide Rewind smoothly pushes the entire chain backward over 0.85s.
+    // Tail orbs glide smoothly into the Spawn Gate and are saved on retractedOrbs (LIFO)
+    // so Rewind ALWAYS pulls the whole chain backward cleanly even while spawning!
     if (this.rewindTimer > 0) {
       this.rewindTimer = Math.max(0, this.rewindTimer - dt);
       const delta = this.rewindSpeedPerSec * dt;
-      const maxShift = Math.min(delta, this.orbs[0].s);
-      if (maxShift > 0) {
+      if (n === 1) {
+        const shift = Math.min(delta, this.orbs[0].s);
+        this.orbs[0].s -= shift;
+        this.orbs[0].easeTimer = 0;
+        this.orbs[0].visS = this.orbs[0].s;
+      } else {
         for (let i = 0; i < n; i++) {
-          this.orbs[i].s -= maxShift;
+          this.orbs[i].s -= delta;
+          this.orbs[i].easeTimer = 0;
+          this.orbs[i].visS = this.orbs[i].s;
+        }
+        while (this.orbs.length > 1 && this.orbs[0].s <= -S_ORB) {
+          const tucked = this.orbs.shift()!;
+          tucked.magnetic = false;
+          this.retractedOrbs.push(tucked);
         }
       }
-      for (let i = 0; i < n; i++) this.orbs[i].magnetic = false;
+      for (let i = 0; i < this.orbs.length; i++) this.orbs[i].magnetic = false;
       return;
     }
 
@@ -846,8 +923,23 @@ export class GameEngine {
   }
 
   private trySpawnNextOrb(): void {
-    if (this.remainingToSpawn <= 0) return;
-    if (this.orbs.length === 0 || this.orbs[0].s >= S_ORB) {
+    // Do not spawn or push out of Spawn Gate while actively rewinding!
+    if (this.rewindTimer > 0) return;
+    if (this.orbs.length > 0 && this.orbs[0].s < S_ORB) return;
+
+    if (this.retractedOrbs.length > 0) {
+      const restored = this.retractedOrbs.pop()!;
+      const startS = this.orbs.length > 0 ? Math.max(0, this.orbs[0].s - S_ORB) : 0;
+      restored.s = startS;
+      restored.visS = startS;
+      restored.easeFromS = startS;
+      restored.easeTimer = 0;
+      restored.magnetic = false;
+      this.orbs.unshift(restored);
+      return;
+    }
+
+    if (this.remainingToSpawn > 0) {
       this.spawnSingleOrbAtGate();
     }
   }
@@ -1036,7 +1128,8 @@ export class GameEngine {
             b.flashTimer = 0.22;
             this.triggerShake(1.6, 0.06);
             this.audio.playRicochet(p.bounces);
-            this.spawnBurst(tmpClosest.x, tmpClosest.y, '#FFE09E', 8, 'spark');
+            this.spawnRing(tmpClosest.x, tmpClosest.y, 24, '#FFE09E', 0.28);
+            this.spawnBurst(tmpClosest.x, tmpClosest.y, '#FFE09E', 9, 'spark');
             this.haptic(12);
             break;
           }
@@ -1276,8 +1369,10 @@ export class GameEngine {
       const o = this.orbs[sortedIndices[i]];
       const pt = this.spline.getPointAt(Math.max(0, o.s));
       const spec = ORB_COLORS[o.color];
-      this.spawnBurst(pt.x, pt.y, spec.fill, 8, 'dot');
-      this.spawnBurst(pt.x, pt.y, spec.light, 3, 'petal');
+      this.spawnBurst(pt.x, pt.y, spec.fill, 5, 'shard');
+      this.spawnBurst(pt.x, pt.y, spec.light, 4, 'dot');
+      this.spawnBurst(pt.x, pt.y, spec.light, 2, 'petal');
+      this.spawnChargeWisp(pt.x, pt.y, bankMult > 1 ? '#FFE48E' : spec.light);
       if (o.powerUp) {
         collectedPowerUps.push({ type: o.powerUp, x: pt.x, y: pt.y });
       }
@@ -1346,7 +1441,11 @@ export class GameEngine {
       const dy = pt.y - y;
       if (dx * dx + dy * dy <= r2) {
         this.lastClearedS = Math.max(this.lastClearedS, o.s);
-        this.spawnBurst(pt.x, pt.y, o.armor > 0 ? '#6E7782' : ORB_COLORS[o.color].fill, 9, o.armor > 0 ? 'shard' : 'dot');
+        this.spawnBurst(pt.x, pt.y, o.armor > 0 ? '#6E7782' : ORB_COLORS[o.color].fill, 6, 'shard');
+        this.spawnBurst(pt.x, pt.y, o.armor > 0 ? '#9AA3AE' : ORB_COLORS[o.color].light, 3, 'dot');
+        if (destroyed < 5) {
+          this.spawnChargeWisp(pt.x, pt.y, '#FFD27A');
+        }
         if (o.powerUp) collectedPowerUps.push({ type: o.powerUp, x: pt.x, y: pt.y });
         this.orbs.splice(i, 1);
         destroyed++;
@@ -1492,8 +1591,8 @@ export class GameEngine {
   }
 
   private checkEndConditions(): void {
-    // Win condition: queue empty & chain completely cleared.
-    if (this.remainingToSpawn === 0 && this.orbs.length === 0) {
+    // Win condition: queue empty, Spawn Gate retracted stack empty, & chain completely cleared.
+    if (this.remainingToSpawn === 0 && this.retractedOrbs.length === 0 && this.orbs.length === 0) {
       if (this.mode === 'endless') {
         const bonus = getEndlessWaveConfig(this.wave).waveClearBonus;
         this.score += bonus;
@@ -1518,10 +1617,21 @@ export class GameEngine {
 
     // Loss condition: head orb breaches Vortex Sink at s >= L.
     if (this.orbs.length > 0 && this.orbs[this.orbs.length - 1].s >= this.spline.length) {
+      const clearedAtBreach = this.totalOrbs - (this.remainingToSpawn + this.retractedOrbs.length + this.orbs.length);
+      this.breachProgressPctSnapshot = Math.round(
+        Math.max(0, Math.min(100, (clearedAtBreach / Math.max(1, this.totalOrbs)) * 100)),
+      );
       this.endingState = 'breach';
       this.endingTimer = 0;
+      this.breachSpeed = 560;
+      this.breachAfterTimer = 0;
+      this.breachSwallowCount = 0;
       this.projectiles = [];
+      this.rewindTimer = 0;
+      this.freezeTimer = 0;
       this.audio.playFailVortex();
+      const sinkPt = this.spline.getPointAt(this.spline.length);
+      this.spawnRing(sinkPt.x, sinkPt.y, 48, '#FF6A5C', 0.45);
       this.triggerShake(7.0, 0.35);
       this.haptic(35);
     }
@@ -1546,8 +1656,12 @@ export class GameEngine {
       ? this.cb.getStageBestScore(this.stageId)
       : this.cb.getEndlessBestScore();
     const isNewBest = finalScore > prevBest;
-    const clearedOrbs = this.totalOrbs - (this.remainingToSpawn + this.orbs.length);
-    const progressPct = Math.round(Math.max(0, Math.min(100, (clearedOrbs / Math.max(1, this.totalOrbs)) * 100)));
+    const clearedOrbs = this.totalOrbs - (this.remainingToSpawn + this.retractedOrbs.length + this.orbs.length);
+    const progressPct = cleared
+      ? 100
+      : this.breachProgressPctSnapshot > 0 || this.breachSwallowCount > 0
+        ? this.breachProgressPctSnapshot
+        : Math.round(Math.max(0, Math.min(100, (clearedOrbs / Math.max(1, this.totalOrbs)) * 100)));
 
     return {
       mode: this.mode,
@@ -1568,7 +1682,7 @@ export class GameEngine {
 
   private emitHud(): void {
     const headS = this.orbs.length > 0 ? this.orbs[this.orbs.length - 1].s : 0;
-    const left = this.remainingToSpawn + this.orbs.length;
+    const left = this.remainingToSpawn + this.retractedOrbs.length + this.orbs.length;
     const best = this.mode === 'campaign'
       ? this.cb.getStageBestScore(this.stageId)
       : this.cb.getEndlessBestScore();
@@ -1630,6 +1744,7 @@ export class GameEngine {
       preview,
       particles: this.particles,
       popups: this.popups,
+      wisps: this.wisps,
       freezeTimer: this.freezeTimer,
       rewindTimer: this.rewindTimer,
       dangerRatio: headS / Math.max(1, this.spline.length),
@@ -1644,6 +1759,7 @@ export class GameEngine {
       vortexBreachProgress: this.endingState === 'breach' ? Math.min(1, this.endingTimer / VORTEX_BREACH_ANIM) : 0,
       inMenuBackground: this.inMenuBackground,
       barrelGuardTimer: this.barrelGuardTimer,
+      lotusPulseTimer: this.lotusPulseTimer,
     };
   }
 
@@ -1772,6 +1888,57 @@ export class GameEngine {
       }
       pop.y += pop.vy * dt;
       pop.vy *= Math.pow(0.92, dt * 60);
+    }
+  }
+
+  private spawnChargeWisp(x: number, y: number, color: string): void {
+    for (let i = 0; i < this.wisps.length; i++) {
+      const w = this.wisps[i];
+      if (w.active) continue;
+      const mx = (x + this.turretPos.x) * 0.5;
+      const my = (y + this.turretPos.y) * 0.5;
+      const dx = this.turretPos.x - x;
+      const dy = this.turretPos.y - y;
+      const len = Math.hypot(dx, dy) || 1;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const curve = 48 + Math.random() * 58;
+      w.active = true;
+      w.startX = x;
+      w.startY = y;
+      w.ctrlX = mx + (-dy / len) * curve * side;
+      w.ctrlY = my + (dx / len) * curve * side;
+      w.x = x;
+      w.y = y;
+      w.prevX = x;
+      w.prevY = y;
+      w.color = color;
+      w.life = 0;
+      w.maxLife = 0.42 + Math.random() * 0.14;
+      w.size = 3.6 + Math.random() * 1.4;
+      return;
+    }
+  }
+
+  private updateWisps(dt: number): void {
+    const tx = this.turretPos.x;
+    const ty = this.turretPos.y;
+    for (let i = 0; i < this.wisps.length; i++) {
+      const w = this.wisps[i];
+      if (!w.active) continue;
+      w.prevX = w.x;
+      w.prevY = w.y;
+      w.life += dt;
+      if (w.life >= w.maxLife) {
+        w.active = false;
+        this.lotusPulseTimer = 0.22;
+        this.spawnBurst(tx, ty, w.color, 2, 'dot');
+        continue;
+      }
+      const rawT = w.life / w.maxLife;
+      const t = rawT * rawT * (3 - 2 * rawT); // smoothstep acceleration into turret
+      const inv = 1 - t;
+      w.x = inv * inv * w.startX + 2 * inv * t * w.ctrlX + t * t * tx;
+      w.y = inv * inv * w.startY + 2 * inv * t * w.ctrlY + t * t * ty;
     }
   }
 

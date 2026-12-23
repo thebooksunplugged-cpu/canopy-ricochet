@@ -952,7 +952,7 @@ class CanopyApp {
                   type="button"
                   ${endlessUnlocked ? '' : 'disabled aria-label="Endless mode, unlock by clearing Stage 3"'}
                 >
-                  ${endlessUnlocked ? 'ENDLESS' : '<span aria-hidden="true">🔒</span> ENDLESS · S3'}
+                  ${endlessUnlocked ? 'ENDLESS' : '<span class="btn-lock-stack"><span aria-hidden="true">🔒</span> ENDLESS<small>Clear Stage 3</small></span>'}
                 </button>
               </div>
               <button class="btn btn-secondary" id="btn-settings" type="button">SETTINGS</button>

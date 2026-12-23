@@ -17,17 +17,18 @@ export const MAX_FRAME_DELTA = 0.05;
 export const BLAST_RADIUS = 128;
 export const FREEZE_DURATION = 5.0;
 export const FREEZE_EXTEND = 3.0;
-export const REWIND_DIST = 300;
-export const REWIND_DURATION = 0.8;
+export const REWIND_DIST = 380;
+export const REWIND_DURATION = 0.85;
 export const TRACK_PU_LIFETIME = 12.0;
 export const TRACK_PU_WARN = 3.0;
 
 export const INSERT_EASE_TIME = 0.09; // 90 ms
 export const BARREL_GUARD_TIME = 0.25; // 250 ms accidental fire guard on Prism award
-export const VORTEX_BREACH_ANIM = 1.2; // 1.2 s spiral-suck climax
+export const VORTEX_BREACH_ANIM = 2.2; // Max cap for sequential track-following swallow climax
 export const ENDLESS_BREATHER_TIME = 1.8;
 export const MAX_PARTICLES = 240;
 export const MAX_POPUPS = 28;
+export const MAX_WISPS = 24;
 
 export const SOCKET_OFFSET_X = 82;
 export const SOCKET_OFFSET_Y = 30;
@@ -386,6 +387,22 @@ export interface FloatingPopup {
   life: number;
   maxLife: number;
   scale: number;
+}
+
+export interface ChargeWisp {
+  active: boolean;
+  startX: number;
+  startY: number;
+  ctrlX: number;
+  ctrlY: number;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  size: number;
 }
 
 export interface PowerUpBadge {
